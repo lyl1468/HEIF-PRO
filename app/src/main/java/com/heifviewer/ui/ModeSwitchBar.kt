@@ -83,6 +83,8 @@ class ModeSwitchBar @JvmOverloads constructor(
     private var align = CENTER
 
     var onSelect: ((Int) -> Unit)? = null
+    /** 再次点击已选中的 tab：不换页，但可以让页面做一次刷新 */
+    var onReselect: ((Int) -> Unit)? = null
 
     private class Tab(ctx: Context) : LinearLayout(ctx) {
         val icon = ImageView(ctx)
@@ -192,7 +194,10 @@ class ModeSwitchBar @JvmOverloads constructor(
     // ------------------------------------------------------------------ 内部
 
     private fun pick(i: Int) {
-        if (i == chosen) return
+        if (i == chosen) {
+            onReselect?.invoke(i)
+            return
+        }
         chosen = i
         animateSlide(i.toFloat(), true)
         paintTabs()

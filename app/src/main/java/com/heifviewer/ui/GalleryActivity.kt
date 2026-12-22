@@ -244,7 +244,13 @@ class GalleryActivity : Activity() {
         tabAlign = normalizeAlign(prefs.getInt(KEY_ALIGN, ModeSwitchBar.CENTER))
         modeBar.setAlign(tabAlign, animate = false)
         modeBar.setSelected(if (tab == 3) -1 else tab, animate = false)
-        modeBar.onSelect = { i -> switchTab(i) }
+        modeBar.onSelect = { i ->
+            if (i == 0) syncGalleryFromDisk()
+            switchTab(i)
+        }
+        modeBar.onReselect = { i ->
+            if (i == 0) syncGalleryFromDisk()
+        }
         // 最近删除并进同一个页面：三页共用一套网格，切的是同一个网格里的清单
         Trash.attach(this)
         subtitle = findViewById(R.id.subtitle)
@@ -676,7 +682,6 @@ class GalleryActivity : Activity() {
         // 也要比对 appliedDark：查看器里可能已经先把全局 Theme 同步成新档，这里不能漏掉补换肤
         if (Theme.refreshSystem(this) || appliedDark != Theme.isDark) {
             crossfadeTheme()
-            return
         }
         if (awaitingAllFiles && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
             android.os.Environment.isExternalStorageManager()
@@ -692,8 +697,16 @@ class GalleryActivity : Activity() {
             tree?.let { silentReload(it) }
             return
         }
-        // 从查看器回来、或系统相册里删/加过文件：静默重扫，滚动位置不动
-        if (photos.isNotEmpty()) tree?.let { silentReload(it) }
+        // 从查看器回来、或外部文件管理器里删/加过文件：静默增量核对，滚动位置不动。
+        // 图库为空但有完整索引（scanned=true）时也要查，否则后台新增的照片永远进不来。
+        if (scanned) tree?.let { silentReload(it) }
+    }
+
+    /** 点击底部「图库」：后台增量同步一次，不滚动、不清空列表 */
+    private fun syncGalleryFromDisk() {
+        if (loading) return
+        val t = tree ?: return
+        silentReload(t)
     }
 
     override fun onPause() {
