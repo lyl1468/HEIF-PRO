@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  带回收符号的垃圾桶：和 ic_trash_line 同一套 24/1.5 描线语言。
+  桶身里放一枚回收三角 —— 三条边在三个角上各自断开，这就是回收标志的骨架；
+  这个尺寸（圆钮里 28dp）再塞箭头尖只会糊成一团，所以只留缺口，不画箭头。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.5"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M4.4,7 H19.6" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.5"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M9.7,7 V5.6 A1.4,1.4 0 0 1 11.1,4.2 H12.9 A1.4,1.4 0 0 1 14.3,5.6 V7" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.5"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M6.9,7 L7.7,19 A1.6,1.6 0 0 0 9.3,20.5 H14.7 A1.6,1.6 0 0 0 16.3,19 L17.1,7" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.3"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M12.51,11.3 L14.79,14.9" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.3"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M14.35,15.7 L9.65,15.7" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.3"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M9.21,14.9 L11.49,11.3" />
+</vector>

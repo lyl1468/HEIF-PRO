@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  抽屉正文的滚动容器。
+
+  滚动条只在 XML 属性里能定制（View 没有公开的 setScrollbarThumbVertical），
+  所以这个 ScrollView 必须从布局里来，其余配置仍由 DetailSheet 在代码里改。
+
+  scrollbarSize 8dp + thumb 右侧内缩 3dp = 实际 5dp 宽的胶囊，
+  离卡片右边缘 3dp，不贴着 30dp 的圆角走。
+-->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:clipToPadding="false"
+    android:fillViewport="false"
+    android:overScrollMode="never"
+    android:scrollbarAlwaysDrawVerticalTrack="false"
+    android:scrollbarDefaultDelayBeforeFade="700"
+    android:scrollbarFadeDuration="240"
+    android:scrollbarSize="8dp"
+    android:scrollbarStyle="insideOverlay"
+    android:scrollbarThumbVertical="@drawable/sheet_scroll_thumb"
+    android:scrollbarTrackVertical="@android:color/transparent"
+    android:scrollbars="vertical" />

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- rectangle.portrait.fill：由 rectangle.portrait.fill 的官方模板 SVG（Regular-S 档）转换而来，路径坐标仅做平移 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="18.96dp"
+    android:height="24.00dp"
+    android:viewportWidth="65.0391"
+    android:viewportHeight="82.3242">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M 0.00,69.87 C 0.00,78.22 4.05,82.32 12.26,82.32 L 52.73,82.32 C 60.94,82.32 65.04,78.22 65.04,69.87 L 65.04,12.45 C 65.04,4.15 60.94,0.00 52.73,0.00 L 12.26,0.00 C 4.05,0.00 0.00,4.15 0.00,12.45 Z" />
+</vector>

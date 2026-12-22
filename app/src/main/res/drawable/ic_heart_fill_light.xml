@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- heart.fill：由 heart.fill 的官方模板 SVG（Light-S 档）转换而来，路径坐标仅做平移 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="26.00dp"
+    android:height="23.88dp"
+    android:viewportWidth="95.1350"
+    android:viewportHeight="87.3750">
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M 47.57,87.38 C 48.47,87.38 49.67,86.82 50.55,86.27 C 77.36,68.91 95.14,48.94 95.14,28.56 C 95.14,11.91 83.63,0.00 68.59,0.00 C 59.41,0.00 51.76,5.19 47.57,13.15 C 43.41,5.23 35.72,0.00 26.55,0.00 C 11.51,0.00 0.00,11.91 0.00,28.56 C 0.00,48.94 17.75,68.91 44.59,86.27 C 45.44,86.82 46.70,87.38 47.57,87.38 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="Z" />
+</vector>

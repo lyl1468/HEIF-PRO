@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 底栏「精选集」：叠起来的两张照片（一摞卡片），iOS 相簿那一颗的意思 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.6"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M8.6,4.6 H18.4 A1.4,1.4 0 0 1 19.8,6 V15.8" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.6"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M4.2,8.2 A1.4,1.4 0 0 1 5.6,6.8 H14.2 A1.4,1.4 0 0 1 15.6,8.2 V16.8 A1.4,1.4 0 0 1 14.2,18.2 H5.6 A1.4,1.4 0 0 1 4.2,16.8 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M4.2,13.4 L7.4,10.6 L9.8,12.8 L11.6,11.2 L15.6,14.6" />
+</vector>

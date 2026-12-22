@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- circle.and.line.horizontal.fill：由 circle.and.line.horizontal.fill 的官方模板 SVG（Regular-S 档）转换而来，路径坐标仅做平移 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24.00dp"
+    android:height="17.35dp"
+    android:viewportWidth="109.0334"
+    android:viewportHeight="78.8086">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M 0.00,39.40 C 0.00,37.55 1.56,35.94 3.37,35.94 L 105.66,35.94 C 107.47,35.94 109.03,37.55 109.03,39.40 C 109.03,41.31 107.47,42.87 105.66,42.87 L 3.37,42.87 C 1.56,42.87 0.00,41.31 0.00,39.40 Z M 54.54,78.81 C 76.27,78.81 93.95,61.13 93.95,39.40 C 93.95,17.68 76.27,0.00 54.54,0.00 C 32.76,0.00 15.14,17.68 15.14,39.40 C 15.14,61.13 32.76,78.81 54.54,78.81 Z" />
+</vector>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- heart.fill：同 heart.fill 官方模板（Regular-S），只把光学框收到 22dp，和底栏另外两颗 tab 齐 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="22.00dp"
+    android:height="20.42dp"
+    android:viewportWidth="76.8555"
+    android:viewportHeight="71.3379">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M 38.43,71.34 C 39.31,71.34 40.58,70.75 41.46,70.17 C 63.38,56.30 76.86,40.09 76.86,23.54 C 76.86,9.77 67.38,0.00 55.22,0.00 C 47.56,0.00 41.99,4.20 38.43,10.55 C 34.91,4.25 29.30,0.00 21.63,0.00 C 9.47,0.00 0.00,9.77 0.00,23.54 C 0.00,40.09 13.48,56.30 35.40,70.17 C 36.28,70.75 37.60,71.34 38.43,71.34 Z" />
+</vector>

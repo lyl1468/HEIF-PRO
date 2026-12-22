@@ -1,0 +1,280 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.heifviewer.ui.viewer.ViewerRoot xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <!-- 黑底：下滑退出时随进度淡掉，底下就是网格页 -->
+    <View
+        android:id="@+id/scrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#FF000000" />
+
+    <!-- 照片层：永远铺满整屏。几何只认"冻结视口"，系统栏显隐完全不改变它的尺寸 -->
+    <com.heifviewer.ui.viewer.PhotoDeck
+        android:id="@+id/deck"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- 开合转场由 PhotoDeck 自己缩放完成，不再单开一张 hero 位图层 -->
+
+    <ProgressBar
+        android:id="@+id/spinner"
+        android:layout_width="34dp"
+        android:layout_height="34dp"
+        android:layout_gravity="center"
+        android:indeterminateTint="#88FFFFFF"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/status"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center"
+        android:textColor="#B3FFFFFF"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
+    <!-- 浮层：只画不排。显隐只动 alpha（不碰 visibility），避让状态栏用 translation -->
+    <com.heifviewer.ui.viewer.ChromeOverlay
+        android:id="@+id/chrome"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+        <!--
+            返回：左上角一颗纯圆玻璃钮，尺寸以精选集相簿左上角返回钮为参照（36 圆 / 图标 20），
+            压照片透出底色；随整层浮层一起显隐、避让状态栏。点击走系统返回同一条退场。
+        -->
+        <com.heifviewer.ui.GlassShell
+            android:id="@+id/back"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_gravity="top|start"
+            android:layout_marginTop="12dp"
+            android:layout_marginStart="16dp"
+            android:contentDescription="返回"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/back_icon"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:contentDescription="返回"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_chevron_left" />
+        </com.heifviewer.ui.GlassShell>
+
+        <!--
+            右上角药丸组：实况与 HDR 并排靠右。谁不成立谁就 GONE 收起，剩下的自动贴右边。
+        -->
+        <LinearLayout
+            android:id="@+id/top_right_pills"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:layout_marginTop="12dp"
+            android:layout_marginEnd="18dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <!--
+                实况圆钮：36dp 同心圆玻璃钮（和左上返回钮同尺寸同口径），图标为 SF Symbols 官方 livephoto。
+                只在"这一页真的有动态片段"时出现，点一下就播一遍（按住看是另一条路，两者共存）。
+            -->
+            <com.heifviewer.ui.GlassShell
+                android:id="@+id/chip_live"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginEnd="8dp"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:visibility="gone">
+
+                <ImageView
+                    android:id="@+id/chip_live_icon"
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:contentDescription="实况照片"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_livephoto_light" />
+            </com.heifviewer.ui.GlassShell>
+
+            <!--
+                HDR 药丸：壳就是查看器那颗玻璃（ViewerGlass，和底栏同一套配方 + 同一道发丝边），
+                背后压的是当前这张照片，所以它在照片上会真的透出照片的颜色。
+                高度与左上返回钮对齐（36 高，端头全圆），文字内收一档。
+            -->
+            <com.heifviewer.ui.GlassShell
+                android:id="@+id/chip"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:gravity="center"
+                android:minWidth="56dp"
+                android:orientation="horizontal"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp">
+
+                <TextView
+                    android:id="@+id/chip_text"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:text="HDR"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </com.heifviewer.ui.GlassShell>
+        </LinearLayout>
+
+        <!--
+            视频 HDR 状态标识：不可点、纯展示。和照片那颗 36dp 会回弹的玻璃 HDR 药丸区分开：
+            这颗只有 28dp 高、扁平半透明底 + 细描边，字号更小，没有模糊玻璃和按压反馈。
+        -->
+        <TextView
+            android:id="@+id/video_hdr"
+            android:layout_width="wrap_content"
+            android:layout_height="28dp"
+            android:layout_gravity="top|end"
+            android:layout_marginTop="22dp"
+            android:layout_marginEnd="18dp"
+            android:background="@drawable/bg_video_hdr_badge"
+            android:clickable="true"
+            android:contentDescription="HDR 视频"
+            android:focusable="false"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:letterSpacing="0.08"
+            android:minWidth="56dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:text="HDR"
+            android:textColor="#E6FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+    </com.heifviewer.ui.viewer.ChromeOverlay>
+
+    <!-- 大图模式底部缩略条：只画不摸，手指由 ViewerRoot 统一收；拖动=切图，点=跳过去 -->
+    <!--
+        缩略条：坐在按钮那一排的上面。按钮排 48 高、下边距 14，条再留 18 呼吸
+        -> marginBottom = 14 + 48 + 18 = 80
+    -->
+    <com.heifviewer.ui.viewer.FilmstripBar
+        android:id="@+id/strip"
+        android:layout_width="match_parent"
+        android:layout_height="64dp"
+        android:layout_gravity="bottom"
+        android:layout_marginBottom="80dp" />
+
+    <!--
+        分享：最左那颗 48 圆玻璃，和垃圾桶一左一右对称。
+        压照片透出底色；随底栏一起显隐；点开系统分享面板。
+    -->
+    <com.heifviewer.ui.GlassShell
+        android:id="@+id/share"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_gravity="bottom|start"
+        android:layout_marginStart="16dp"
+        android:layout_marginBottom="14dp"
+        android:alpha="0"
+        android:contentDescription="分享"
+        android:gravity="center"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/share_icon"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:contentDescription="分享"
+            android:scaleType="center"
+            android:src="@drawable/ic_share_light" />
+    </com.heifviewer.ui.GlassShell>
+
+    <!--
+        工具排：收藏 / 详情信息 两颗一组，坐在原来底栏的位置，外壳是一颗玻璃胶囊
+        （和底栏同材质：一层半透明面 + 一圈发丝边，端头全圆 24 = 48/2）。
+        左右顺序跟 gallery 的「底栏靠左/靠右」设置走，代码里摆。
+    -->
+    <com.heifviewer.ui.GlassShell
+        android:id="@+id/actions"
+        android:layout_width="wrap_content"
+        android:layout_height="48dp"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="14dp"
+        android:alpha="0"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp">
+
+        <ImageButton
+            android:id="@+id/info"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:background="@null"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:contentDescription="详情信息"
+            android:scaleType="center"
+            android:src="@drawable/ic_info_light" />
+
+        <ImageButton
+            android:id="@+id/heart"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:background="@null"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:contentDescription="收藏"
+            android:scaleType="center"
+            android:src="@drawable/ic_heart_light" />
+
+        <ImageButton
+            android:id="@+id/edit"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:background="@null"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:contentDescription="编辑"
+            android:scaleType="center"
+            android:src="@drawable/ic_slider_horizontal_3" />
+    </com.heifviewer.ui.GlassShell>
+
+    <!--
+        删除：单独坐在另一侧，同一条命（大图模式在、抽屉/沉浸一起收）。
+        纯圆 48 —— 和「最近删除」那颗一个做法；删除是有后果的动作，不跟"看信息"挤一组。
+    -->
+    <com.heifviewer.ui.GlassShell
+        android:id="@+id/trash"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="14dp"
+        android:alpha="0"
+        android:contentDescription="删除"
+        android:gravity="center"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/trash_icon"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:contentDescription="删除"
+            android:scaleType="center"
+            android:src="@drawable/ic_trash_light" />
+    </com.heifviewer.ui.GlassShell>
+
+    <!-- 底部详情卡：三档抽屉，三张卡片跟着照片一起横移 -->
+    <com.heifviewer.ui.viewer.DetailSheet
+        android:id="@+id/sheet"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_gravity="bottom" />
+</com.heifviewer.ui.viewer.ViewerRoot>

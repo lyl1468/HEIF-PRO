@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  线性滑杆：两根横线 + 两个短竖（thumb）。全部 stroke，没有一处填充色块，
+  和"面性"图标一比就能看出是两套语言。1.6dp 线宽是 24×24 网格上的经验值：
+  再细在 1x 屏会断，再粗就变回实心感。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M3.4,8.2H20.6"
+        android:strokeColor="#D8D8E0"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.6" />
+    <path
+        android:pathData="M3.4,15.8H20.6"
+        android:strokeColor="#D8D8E0"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.6" />
+    <path
+        android:pathData="M8.6,5.4V11"
+        android:strokeColor="#D8D8E0"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.6" />
+    <path
+        android:pathData="M15.4,13V18.6"
+        android:strokeColor="#D8D8E0"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.6" />
+</vector>

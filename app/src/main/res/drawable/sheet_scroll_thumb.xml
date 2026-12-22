@@ -1,0 +1,15 @@
+<!--
+  抽屉滚动条的 thumb：一条真正的胶囊。
+
+  圆角半径给得远大于半宽，形状库会把它收到"半宽"，两端就是完整半圆——
+  这就是 iOS 那种胶囊滚动条，而不是系统默认那张圆角只有 1-2px 的 9-patch。
+  右侧内缩 3dp，让它离卡片边缘有呼吸，不贴着 30dp 圆角。
+  用中性灰：深色卡片、浅色卡片上都读得出来。
+-->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:insetRight="3dp">
+    <shape android:shape="rectangle">
+        <solid android:color="#668E8E93" />
+        <corners android:radius="99dp" />
+    </shape>
+</inset>

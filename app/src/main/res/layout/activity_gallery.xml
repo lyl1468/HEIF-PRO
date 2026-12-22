@@ -1,0 +1,281 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000">
+
+    <!--
+        网格铺满整屏，包括标题栏底下那一条。标题栏是盖在它上面的毛玻璃：
+        照片往下滚就从玻璃后面透出来。上下留白由 Activity 按标题栏实际高度写进去
+        （见 applyInsets），所以这里不写 paddingTop。
+    -->
+    <com.heifviewer.ui.GalleryGridView
+        android:id="@+id/gallery"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:paddingBottom="14dp" />
+
+    <!--
+        「精选集」这一页：两列的文件夹卡片（iOS 相簿那种）。
+        和网格同尺寸、同位，切换时只换可见性 —— 顶栏玻璃、底部胶囊都还压在它上面。
+        上下留白同样由 Activity 写进来（见 syncGridTop）。
+    -->
+    <com.heifviewer.ui.AlbumGridView
+        android:id="@+id/albums"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/empty"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center"
+        android:orientation="vertical">
+
+        <FrameLayout
+            android:layout_width="46dp"
+            android:layout_height="46dp">
+
+            <ImageView
+                android:id="@+id/empty_icon"
+                android:layout_width="46dp"
+                android:layout_height="46dp"
+                android:layout_gravity="center"
+                android:alpha="0.35"
+                android:src="@drawable/ic_folder_line" />
+
+            <ProgressBar
+                android:id="@+id/empty_spinner"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:layout_gravity="center"
+                android:indeterminateTint="#7E7E88"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <TextView
+            android:id="@+id/hint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:layout_marginBottom="18dp"
+            android:gravity="center"
+            android:lineSpacingExtra="5dp"
+            android:text="选择包含 .HIF 文件的文件夹"
+            android:textColor="#7E7E88"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/pick"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_button"
+            android:paddingStart="24dp"
+            android:paddingTop="11dp"
+            android:paddingEnd="24dp"
+            android:paddingBottom="11dp"
+            android:text="选择文件夹"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp" />
+    </LinearLayout>
+
+    <com.heifviewer.ui.GlassBar
+        android:id="@+id/topbar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="10dp"
+        android:clipChildren="false"
+        android:clipToPadding="false">
+
+        <!--
+            标题区：图库 / 收藏 / 精选集 / 最近删除 统一正体粗字，
+            最近删除下面多一行"N 个项目 · X MB · 30 天后自动清理"（别写死 30，跟着 Trash 走）。
+            文件夹那颗跟着标题走，只在图库页露出来。
+        -->
+        <LinearLayout
+            android:id="@+id/title_box"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:id="@+id/title_row"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <!--
+                    「精选集」进到某个文件夹里之后，标题左边多一颗返回箭头（iOS 那样）：
+                    点它回到相簿列表。相簿列表本身没有这颗 —— 它只在"更深一层"出现。
+                -->
+                <com.heifviewer.ui.GlassButton
+                    android:id="@+id/back"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="6dp"
+                    android:alpha="0"
+                    android:contentDescription="返回精选集"
+                    android:padding="8dp"
+                    android:visibility="gone" />
+
+                <!--
+                    标题单独关在一个固定高的盒子里：盒子高度不随副标题变，栏内居中时标题就永远落在同一条基线上。
+                    不这样做的话，最近删除那页多一行统计，整个标题会被推上去半行 —— 三页来回切能看出跳。
+                -->
+                <FrameLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp">
+
+                    <TextView
+                        android:id="@+id/title"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center_vertical"
+                        android:fontFamily="sans-serif-medium"
+                        android:includeFontPadding="false"
+                        android:letterSpacing="0"
+                        android:text="图库"
+                        android:textStyle="bold"
+                        android:textColor="#F4F4F7"
+                        android:textSize="21sp" />
+
+                    <!-- 交叉淡化的第二层：换标题时新字先写在这层，0–300ms 淡入，旧字 75–375ms 淡出 -->
+                    <TextView
+                        android:id="@+id/title_alt"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center_vertical"
+                        android:alpha="0"
+                        android:fontFamily="sans-serif-medium"
+                        android:includeFontPadding="false"
+                        android:letterSpacing="0"
+                        android:text="图库"
+                        android:textStyle="bold"
+                        android:textColor="#F4F4F7"
+                        android:textSize="21sp"
+                        android:visibility="invisible" />
+                </FrameLayout>
+
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/subtitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:includeFontPadding="false"
+                android:textColor="#8E8E93"
+                android:textSize="12sp"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <!--
+            右侧一排，全是同一套毛玻璃壳，只是带不带字：
+            设置（图标）｜ 选择（两个字）｜ 退出多选的叉（图标）
+            多选态里 设置让位、选择换成叉，左边多一颗"全选 / 取消全选"——同样带字、同样那颗壳。
+        -->
+        <!--
+            右侧一排全挤在同一个右对齐的盒子里，彼此叠着：设置在最左、选择/全选在右缘、✕ 压在最右缘。
+            进出多选是"两层原地交叉淡化"，谁也不推谁、谁也不滑，所以不会有"扩一下再分开"的那种动效。
+        -->
+        <com.heifviewer.ui.HitFrame
+            android:id="@+id/right_box"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:layout_marginTop="-4dp"
+            android:layout_marginBottom="-4dp"
+            android:clipChildren="false"
+            android:clipToPadding="false">
+
+            <com.heifviewer.ui.GlassButton
+                android:id="@+id/settings"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_gravity="end|center_vertical"
+                android:layout_marginEnd="70dp"
+                android:contentDescription="显示设置"
+                android:padding="8dp" />
+
+            <!-- 静息态的「选择」：贴着右缘 -->
+            <com.heifviewer.ui.GlassButton
+                android:id="@+id/select"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_gravity="end|center_vertical"
+                android:minWidth="62dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp" />
+
+            <!-- 多选态的「全选 / 取消全选」：让开 ✕ 那 36dp + 8dp，同样贴右缘 -->
+            <com.heifviewer.ui.GlassButton
+                android:id="@+id/select_all"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_gravity="end|center_vertical"
+                android:layout_marginEnd="44dp"
+                android:alpha="0"
+                android:minWidth="92dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:visibility="invisible" />
+
+            <!-- 多选态的「✕」：压在最右缘，和「选择」同一个位置 -->
+            <com.heifviewer.ui.GlassButton
+                android:id="@+id/close_sel"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_gravity="end|center_vertical"
+                android:alpha="0"
+                android:contentDescription="退出选择"
+                android:padding="8dp"
+                android:visibility="invisible" />
+        </com.heifviewer.ui.HitFrame>
+
+    </com.heifviewer.ui.GlassBar>
+
+    <!--
+        底部切换胶囊：图库 / 收藏 / 精选集 —— 三页共用同一条底栏。最近删除已挪进精选集最末一组。
+        玻璃自己做（父类是 GlassBar），对齐由 Activity 按设置给（靠左 / 靠右）。
+        网格的底部留白在 applyInsets 里按它的高度写进去，否则最后一排会压在胶囊底下。
+    -->
+    <com.heifviewer.ui.ModeSwitchBar
+        android:id="@+id/mode_bar"
+        android:layout_width="wrap_content"
+        android:layout_height="48dp"
+        android:layout_gravity="bottom"
+        android:layout_marginBottom="14dp" />
+
+<View
+        android:id="@+id/settings_scrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:clickable="true"
+        android:focusable="false"
+        android:visibility="gone" />
+
+    <com.heifviewer.ui.GallerySettingsPanel
+        android:id="@+id/settings_panel"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start" />
+</FrameLayout>

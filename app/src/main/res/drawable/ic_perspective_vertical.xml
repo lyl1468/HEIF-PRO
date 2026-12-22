@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- trapezoid.and.line.vertical.fill：由 trapezoid.and.line.vertical.fill 的官方模板 SVG（Regular-S 档）转换而来，路径坐标仅做平移 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20.37dp"
+    android:height="24.00dp"
+    android:viewportWidth="79.4311"
+    android:viewportHeight="93.6035">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M 8.89,78.08 L 70.56,78.08 C 77.10,78.08 80.57,74.17 79.10,68.26 L 68.26,24.46 C 66.80,18.55 63.09,15.53 57.37,15.53 L 22.02,15.53 C 16.31,15.53 12.65,18.55 11.18,24.46 L 0.29,68.26 C -1.07,74.17 2.34,78.08 8.89,78.08 Z M 39.75,93.60 C 37.69,93.60 36.47,92.29 36.47,90.09 L 36.47,3.52 C 36.47,1.32 37.69,0.00 39.75,0.00 C 41.80,0.00 43.07,1.32 43.07,3.52 L 43.07,90.09 C 43.07,92.29 41.80,93.60 39.75,93.60 Z" />
+</vector>

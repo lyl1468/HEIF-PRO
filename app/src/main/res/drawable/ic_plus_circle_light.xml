@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- plus.circle：由 plus.circle 的官方模板 SVG（Light-S 档）转换而来，路径坐标仅做平移 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="26.00dp"
+    android:height="25.99dp"
+    android:viewportWidth="97.9390"
+    android:viewportHeight="97.9040">
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M 48.95,97.90 C 75.99,97.90 97.94,75.99 97.94,48.95 C 97.94,21.91 75.99,0.00 48.95,0.00 C 21.95,0.00 0.00,21.91 0.00,48.95 C 0.00,75.99 21.95,97.90 48.95,97.90 Z M 48.95,91.59 C 25.37,91.59 6.32,72.53 6.32,48.95 C 6.32,25.37 25.37,6.32 48.95,6.32 C 72.53,6.32 91.59,25.37 91.59,48.95 C 91.59,72.53 72.53,91.59 48.95,91.59 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="nonZero"
+        android:pathData="M 52.07,67.91 L 52.07,29.90 C 52.07,28.00 50.75,26.71 48.85,26.71 C 47.08,26.71 45.77,28.03 45.77,29.90 L 45.77,67.91 C 45.77,69.75 47.08,71.07 48.85,71.07 C 50.75,71.07 52.07,69.78 52.07,67.91 Z M 29.96,52.04 L 67.94,52.04 C 69.78,52.04 71.10,50.73 71.10,48.95 C 71.10,47.09 69.80,45.74 67.94,45.74 L 29.96,45.74 C 28.07,45.74 26.77,47.09 26.77,48.95 C 26.77,50.73 28.09,52.04 29.96,52.04 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="Z" />
+</vector>

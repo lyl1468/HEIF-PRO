@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    播放三角：按 SF Symbols 的 play.fill 画的圆角三角（不是直角三角形）。
+    88×88 画布，尖角在右侧、左边一条竖边，三个角都带一点圆，
+    这样压在 66dp 的黑胶囊上大小和 iOS 那颗播放键一致。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8.6,5.4 L18.2,11.05 C19.0,11.53 19.0,12.47 18.2,12.95 L8.6,18.6 C7.8,19.08 6.8,18.5 6.8,17.55 L6.8,6.45 C6.8,5.5 7.8,4.92 8.6,5.4 Z" />
+</vector>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- moon.fill：由 moon.fill 的官方模板 SVG（Regular-S 档）转换而来，路径坐标仅做平移 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="21.83dp"
+    android:height="22.00dp"
+    android:viewportWidth="77.2972"
+    android:viewportHeight="77.8821">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M 40.43,77.88 C 57.28,77.88 70.80,67.73 76.81,55.08 C 78.27,52.00 76.27,50.05 73.49,50.88 C 70.56,51.81 65.97,52.54 62.11,52.54 C 39.21,52.54 26.03,39.41 26.03,16.51 C 26.03,12.50 27.00,7.42 28.22,4.25 C 29.49,1.03 27.25,-0.93 24.22,0.44 C 9.62,6.89 0.00,21.34 0.00,37.45 C 0.00,59.77 18.12,77.88 40.43,77.88 Z" />
+</vector>

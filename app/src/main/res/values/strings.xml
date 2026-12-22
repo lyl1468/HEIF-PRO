@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HEIF PRO</string>
+    <string name="hint">选择包含 .HIF 文件的文件夹</string>
+    <string name="pick">选择文件夹</string>
+    <string name="folder">当前文件夹</string>
+    <string name="decoding">解码中…</string>
+    <string name="hdr_on">HDR · 开</string>
+    <string name="hdr_off">HDR · 关</string>
+</resources>

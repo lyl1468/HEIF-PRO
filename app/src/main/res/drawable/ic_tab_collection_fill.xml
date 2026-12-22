@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- rectangle.stack.fill：由 rectangle.stack.fill 的官方模板 SVG（Regular-S 档）转换而来，路径坐标仅做平移 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="22.35dp"
+    android:height="24.00dp"
+    android:viewportWidth="80.2246"
+    android:viewportHeight="86.1328">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M 16.02,5.57 L 64.26,5.57 C 63.96,1.86 61.91,0.00 57.86,0.00 L 22.41,0.00 C 18.41,0.00 16.31,1.86 16.02,5.57 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M 8.01,16.65 L 72.31,16.65 C 71.58,12.65 69.78,10.50 65.38,10.50 L 14.94,10.50 C 10.50,10.50 8.69,12.65 8.01,16.65 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M 12.45,86.13 L 67.77,86.13 C 76.07,86.13 80.22,82.08 80.22,73.88 L 80.22,34.81 C 80.22,26.66 76.07,22.56 67.77,22.56 L 12.45,22.56 C 4.10,22.56 0.00,26.61 0.00,34.81 L 0.00,73.88 C 0.00,82.08 4.10,86.13 12.45,86.13 Z" />
+</vector>
