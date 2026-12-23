@@ -227,6 +227,7 @@ class GalleryActivity : Activity() {
         panel = findViewById(R.id.settings_panel)
         settingsScrim = findViewById(R.id.settings_scrim)
         settingsScrim.setOnClickListener { if (panel.isOpen()) closePanel() }
+        panel.extraBackdropExclude = { list -> list.add(settingsScrim) }
         settingsBtn = findViewById(R.id.settings)
         topbar = findViewById(R.id.topbar)
         // 顶栏不再是"一条带下沿的横杠"：材质从上往下渐渐化开，照片从玻璃里透出来（iOS 图库那种收口）
@@ -1856,7 +1857,9 @@ class GalleryActivity : Activity() {
         val t = tree ?: return pickFolder()
         // 毛玻璃背板在弹窗出现之前抓：抓的是相册画面，且把设置面板排除在外
         // （否则面板正在收起的残影会被拍进玻璃里）
-        val frost = (findViewById<ViewGroup?>(R.id.root))?.let { Frost.backdrop(it, exclude = panel) }
+        val frost = (findViewById<ViewGroup?>(R.id.root))?.let {
+            Frost.backdrop(it, listOfNotNull(panel, settingsScrim))
+        }
         if (panel.isOpen()) closePanel()
         val dlg = FolderDialog(
             this, PhotoLibrary.folderLabel(t), photos.size, frost,
@@ -1889,11 +1892,13 @@ class GalleryActivity : Activity() {
         }
         panel.setTopOffset(findViewById<View>(R.id.topbar).bottom + dp(6f))
         panel.setAnchor(anchor)
-        // 遮罩不做整屏透明度动画：全屏 alpha 动画每帧都会把整屏（含顶栏毛玻璃）标脏重绘，直接静止显示
+        // 先让面板抓干净背板（此时遮罩必须不可见，否则拍进玻璃会发灰、完全不像毛玻璃），
+        // 再把遮罩静止显示出来；遮罩仍不做整屏 alpha 动画，避免每帧重绘顶栏玻璃
         settingsScrim.animate().cancel()
+        settingsScrim.visibility = View.GONE
+        panel.open()
         settingsScrim.visibility = View.VISIBLE
         settingsScrim.alpha = Theme.palette.scrim / 255f
-        panel.open()
         // 放在 open() 之后：open() 会清掉换肤期间的"先别动"锁，
         // 这时再来对齐选中态才是最终生效的那一次
         panel.setState(thumbMode, sortField, Theme.appearance, tabAlign)

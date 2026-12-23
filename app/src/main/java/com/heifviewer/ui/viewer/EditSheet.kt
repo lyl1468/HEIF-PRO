@@ -609,10 +609,13 @@ class EditSheet @JvmOverloads constructor(
                 isHorizontalScrollBarEnabled = false
                 overScrollMode = OVER_SCROLL_NEVER
                 clipToPadding = false
+                clipChildren = false
             }
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
+                clipChildren = false
+                clipToPadding = false
             }
             for (m in modes) addChip(row, m, context.dpi(44f), context.dpi(1f))
             // 比例行宽度小于滚动视图时水平居中，修复内容偏左、右侧留白过大的问题
@@ -635,10 +638,13 @@ class EditSheet @JvmOverloads constructor(
         aspectLandscapeRow = land
         aspectPortraitRow = port
         // 同一容器里放纵横两套比例，切换方向只切 visibility
-        val ratioHost = FrameLayout(context)
-        ratioHost.addView(port, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, context.dpi(38f)))
-        ratioHost.addView(land, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, context.dpi(38f)))
-        aspectPanel.addView(ratioHost, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, context.dpi(38f)).apply {
+        val ratioHost = FrameLayout(context).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
+        ratioHost.addView(port, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, context.dpi(40f)))
+        ratioHost.addView(land, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, context.dpi(40f)))
+        aspectPanel.addView(ratioHost, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, context.dpi(40f)).apply {
             topMargin = context.dpi(2f)
         })
 
@@ -646,13 +652,17 @@ class EditSheet @JvmOverloads constructor(
         val utilRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            clipChildren = false
+            clipToPadding = false
         }
         for (m in listOf(AspectMode.ORIGINAL, AspectMode.FREE, AspectMode.R1_1)) {
             addChip(utilRow, m, context.dpi(72f), context.dpi(2f))
         }
-        aspectPanel.addView(utilRow, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, context.dpi(34f)).apply {
+        aspectPanel.addView(utilRow, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, context.dpi(36f)).apply {
             topMargin = context.dpi(4f)
         })
+        aspectPanel.clipChildren = false
+        aspectPanel.clipToPadding = false
 
         val panelW = min(context.dpi(332f), resources.displayMetrics.widthPixels - context.dpi(32f)).coerceAtLeast(context.dpi(280f))
         // 比例按钮在左侧，面板跟着左对齐放在按钮正下方，展开原点才对得上按钮
@@ -665,6 +675,9 @@ class EditSheet @JvmOverloads constructor(
         bottomPanel.orientation = LinearLayout.VERTICAL
         bottomPanel.gravity = Gravity.CENTER_HORIZONTAL
         bottomPanel.setPadding(0, context.dpi(10f), 0, context.dpi(12f))
+        // 面板自带上下内边距；默认 clipToPadding 会沿内边距裁掉滤镜芯片向上胀出的那一圈
+        bottomPanel.clipChildren = false
+        bottomPanel.clipToPadding = false
         bottomPanel.background = null
         bottomPanel.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             previewView.invalidate()
@@ -677,7 +690,13 @@ class EditSheet @JvmOverloads constructor(
         filterPane.gravity = Gravity.CENTER_HORIZONTAL
         hScroll.isHorizontalScrollBarEnabled = false
         hScroll.overScrollMode = OVER_SCROLL_NEVER
+        hScroll.clipChildren = false
+        hScroll.clipToPadding = false
         chips.orientation = LinearLayout.HORIZONTAL
+        chips.clipChildren = false
+        chips.clipToPadding = false
+        filterPane.clipChildren = false
+        filterPane.clipToPadding = false
         hScroll.addView(chips, FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         filterPane.addView(hScroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
@@ -1468,8 +1487,10 @@ class EditSheet @JvmOverloads constructor(
         val chip = Chip(chipWrap, box, img, ring, label, sel)
         img.setOnClickListener { box.performClick() }
         chipWrap.setOnClickListener { box.performClick() }
-        Press.attach(box, chipWrap, Press.CHIP_SCALE, unclip = false)
-        Press.attach(label, chipWrap, Press.CHIP_SCALE, unclip = false)
+        // 触摸实际落在可点击的缩略图 img 或整颗 chipWrap 上：按压必须挂在它们身上，
+        // 挂在不可点击的 box / label 上不会收到手势，整颗滤镜芯片就没有 Q 弹反馈。
+        Press.attach(img, chipWrap, Press.CHIP_SCALE, unclip = false)
+        Press.attach(chipWrap, chipWrap, Press.CHIP_SCALE, unclip = false)
         chipViews.add(chip)
         return chip
     }

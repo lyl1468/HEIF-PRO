@@ -73,6 +73,9 @@ class GallerySettingsPanel @JvmOverloads constructor(
     var onTabAlign: ((Int) -> Unit)? = null
     var onDismiss: (() -> Unit)? = null
 
+    /** 抓背板时要一起排除的兄弟层（设置遮罩、文件夹弹窗等），避免把遮罩拍进玻璃里 */
+    var extraBackdropExclude: ((MutableList<View>) -> Unit)? = null
+
     private var thumb = ThumbMode.FILL
     private var field = SortField.TAKEN
     private var appearance = Appearance.SYSTEM
@@ -400,7 +403,9 @@ class GallerySettingsPanel @JvmOverloads constructor(
     private fun grabFrost() {
         releaseFrost()
         val host = parent as? ViewGroup ?: return
-        frost = Frost.backdrop(host, exclude = this)
+        val excludes = mutableListOf<View>(this)
+        extraBackdropExclude?.invoke(excludes)
+        frost = Frost.backdrop(host, excludes)
     }
 
     private fun clearFaceCache() {
@@ -527,7 +532,6 @@ class GallerySettingsPanel @JvmOverloads constructor(
             val pressedRow = pressIdx == i
             if (pressedRow) {
                 c.save()
-                c.clipRect(card.left, rowsRect[i].top, card.right, rowsRect[i].bottom)
                 c.scale(pressK, pressK, s2.centerX(), s2.centerY())
             }
 

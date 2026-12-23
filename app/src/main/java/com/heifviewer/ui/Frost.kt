@@ -48,8 +48,11 @@ object Frost {
      * [exclude] 是"不要拍进去"的那一层 —— 面板自己是覆盖全屏的，不排除就会把自己的
      * 旧帧拍进背板里，展开时看到的是"镜子里的镜子"。
      */
-    fun backdrop(root: ViewGroup, exclude: View? = null): Bitmap? {
-        val raw = capture(root, SCALE, exclude) ?: return null
+    fun backdrop(root: ViewGroup, exclude: View? = null): Bitmap? =
+        backdrop(root, listOfNotNull(exclude))
+
+    fun backdrop(root: ViewGroup, excludes: Collection<View>): Bitmap? {
+        val raw = capture(root, SCALE, excludes) ?: return null
         val blurred = blur(raw, RADIUS) ?: return raw
         if (blurred !== raw) raw.recycle()
         val tuned = saturate(blurred, SATURATE)
@@ -66,7 +69,10 @@ object Frost {
         out
     }.getOrNull()
 
-    fun capture(v: View, scale: Float, exclude: View? = null): Bitmap? {
+    fun capture(v: View, scale: Float, exclude: View? = null): Bitmap? =
+        capture(v, scale, listOfNotNull(exclude))
+
+    fun capture(v: View, scale: Float, excludes: Collection<View>): Bitmap? {
         if (v.width <= 0 || v.height <= 0) return null
         // 多留一个像素：卡片右/下沿乘完 SCALE 可能比位图宽一点点，
         // 差这一像素就会在卡片边上留一条缝
@@ -80,7 +86,7 @@ object Frost {
         if (v is ViewGroup) {
             for (i in 0 until v.childCount) {
                 val ch = v.getChildAt(i)
-                if (ch === exclude || ch.visibility != View.VISIBLE || ch.alpha <= 0.01f) continue
+                if (ch in excludes || ch.visibility != View.VISIBLE || ch.alpha <= 0.01f) continue
                 c.save()
                 c.translate(ch.left.toFloat() + ch.translationX, ch.top.toFloat() + ch.translationY)
                 ch.draw(c)

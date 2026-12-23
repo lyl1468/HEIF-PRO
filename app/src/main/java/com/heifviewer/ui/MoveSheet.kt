@@ -140,28 +140,41 @@ class MoveSheet @JvmOverloads constructor(
             }
         )
 
-        // ---- 头一行：✕ / ‹ ｜ 标题 ｜ 新建
-        val head = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        head.setPadding(context.dpi(14f), context.dpi(12f), context.dpi(14f), context.dpi(4f))
+        // ---- 头一行：‹ ｜ 居中标题 ｜ 新建
+        // FrameLayout 才能让标题真的居中；左右按钮各自贴角，与卡片圆角共圆心：
+        // 卡片圆角 24dp，圆钮半径 20 → 内缩 4dp；胶囊半高 16 → 内缩 8dp
+        val head = FrameLayout(context)
         backBtn.isClickable = true
         backBtn.setOnClickListener { if (cur == null) dismiss() else goUp() }
         backBtn.iconInset(11f)
         Press.attach(backBtn, backBtn, 0.92f, unclip = false)
+        head.addView(
+            backBtn,
+            FrameLayout.LayoutParams(context.dpi(40f), context.dpi(40f), Gravity.START or Gravity.CENTER_VERTICAL)
+                .apply { leftMargin = context.dpi(4f) }
+        )
         title.gravity = Gravity.CENTER
         title.includeFontPadding = false
         title.maxLines = 1
         title.ellipsize = TextUtils.TruncateAt.MIDDLE
+        head.addView(
+            title,
+            FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, context.dpi(40f), Gravity.CENTER_VERTICAL)
+                .apply {
+                    leftMargin = context.dpi(80f)
+                    rightMargin = context.dpi(80f)
+                }
+        )
         newBtn.isClickable = true
         newBtn.setPadding(context.dpi(14f), 0, context.dpi(14f), 0)
         newBtn.setOnClickListener { askNewFolder() }
         Press.attach(newBtn, newBtn, 0.92f, unclip = false)
-        head.addView(backBtn, LinearLayout.LayoutParams(context.dpi(40f), context.dpi(40f)))
-        head.addView(title, LinearLayout.LayoutParams(0, context.dpi(40f), 1f))
-        head.addView(newBtn, LinearLayout.LayoutParams(-2, context.dpi(32f)))
-        card.addView(head, LinearLayout.LayoutParams(-1, -2))
+        head.addView(
+            newBtn,
+            FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, context.dpi(32f), Gravity.END or Gravity.CENTER_VERTICAL)
+                .apply { rightMargin = context.dpi(8f) }
+        )
+        card.addView(head, LinearLayout.LayoutParams(-1, context.dpi(48f)))
 
         crumbRow.orientation = LinearLayout.HORIZONTAL
         crumbRow.gravity = Gravity.CENTER_VERTICAL

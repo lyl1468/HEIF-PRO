@@ -127,7 +127,7 @@ class ShareSheet @JvmOverloads constructor(
         header.addView(
             backBtn,
             FrameLayout.LayoutParams(context.dpi(40f), context.dpi(40f), Gravity.START or Gravity.CENTER_VERTICAL)
-                .apply { leftMargin = context.dpi(14f) }
+                .apply { leftMargin = context.dpi(4f) }
         )
 
         title.gravity = Gravity.CENTER
@@ -158,9 +158,9 @@ class ShareSheet @JvmOverloads constructor(
         header.addView(
             newBtn,
             FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, context.dpi(40f), Gravity.END or Gravity.CENTER_VERTICAL)
-                .apply { rightMargin = context.dpi(14f) }
+                .apply { rightMargin = context.dpi(4f) }
         )
-        card.addView(header, LinearLayout.LayoutParams(-1, context.dpi(56f)))
+        card.addView(header, LinearLayout.LayoutParams(-1, context.dpi(48f)))
 
         // ---- 面包屑：单行横向滚动，长路径默认滚到最右，左侧淡出提示还能回滑
         crumbBox.visibility = GONE
