@@ -10,8 +10,10 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.heifviewer.R
 import kotlin.math.roundToInt
 
 /**
@@ -31,7 +33,8 @@ class ShareActionMenu @JvmOverloads constructor(
 
     private val scrim = View(context)
     private val card = GlassCard(context)
-    private val rows = ArrayList<TextView>(4)
+    private val labels = ArrayList<TextView>(4)
+    private val icons = ArrayList<ImageView>()
 
     init {
         visibility = GONE
@@ -45,22 +48,28 @@ class ShareActionMenu @JvmOverloads constructor(
         card.elevation = context.dp(18f)
         card.noFocusFrame()
 
-        addRow("分享") { onShare?.invoke() }
-        addRow("复制") { onCopy?.invoke() }
+        addRow("分享", R.drawable.ic_share_line) { onShare?.invoke() }
+        addRow("复制", R.drawable.ic_copy_line) { onCopy?.invoke() }
         addRow("移动") { onMove?.invoke() }
         addRow("导出 JPG / HDR") { onExport?.invoke() }
 
         addView(card, LayoutParams(context.dialogWidth(compact = true), LayoutParams.WRAP_CONTENT))
     }
 
-    private fun addRow(text: String, onClick: () -> Unit) {
-        val row = TextView(context).apply {
-            this.text = text
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            includeFontPadding = false
+    private fun addRow(text: String, iconRes: Int = 0, onClick: () -> Unit) {
+        // 图标统一 26dp 光学框：分享符号本身外接盒更小，铺满框；复制 24/1.6 图形更大，内收 3dp
+        // 两者可见图形都落在约 14dp，粗细与视觉大小一致
+        val iconBox = context.dpi(26f)
+        val gap = context.dpi(10f)
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             isClickable = true
-            setPadding(context.dpi(14f), 0, context.dpi(14f), 0)
+            // 有图标：左 14 + 图标；没有图标：留出同样的图标列，所有文案左对齐到同一列
+            setPadding(
+                if (iconRes != 0) context.dpi(14f) else context.dpi(14f) + iconBox + gap,
+                0, context.dpi(14f), 0
+            )
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = context.dp(ButtonKind.LIST_ROW.radiusDp)
@@ -73,7 +82,31 @@ class ShareActionMenu @JvmOverloads constructor(
                 LinearLayout.LayoutParams.MATCH_PARENT, context.btnH(ButtonKind.LIST_ROW)
             )
         }
-        rows.add(row)
+        if (iconRes != 0) {
+            val inset = if (iconRes == R.drawable.ic_copy_line) context.dpi(3f) else 0
+            val ic = ImageView(context).apply {
+                setImageResource(iconRes)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(inset, inset, inset, inset)
+                setColorFilter(Theme.palette.text)
+                layoutParams = LinearLayout.LayoutParams(iconBox, iconBox).apply { rightMargin = gap }
+            }
+            icons.add(ic)
+            row.addView(ic)
+        }
+        val label = TextView(context).apply {
+            this.text = text
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            includeFontPadding = false
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(Theme.palette.text)
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        labels.add(label)
+        row.addView(label)
         card.addView(row)
     }
 
@@ -152,9 +185,10 @@ class ShareActionMenu @JvmOverloads constructor(
         val p = Theme.palette
         scrim.setBackgroundColor(Color.argb(0x40, 0, 0, 0))
         card.applyGlassSkin(18f)
-        rows.forEach {
+        labels.forEach {
             it.setTextColor(p.text)
             it.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
         }
+        icons.forEach { it.setColorFilter(p.text) }
     }
 }

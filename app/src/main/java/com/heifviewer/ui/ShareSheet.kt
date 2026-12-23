@@ -47,7 +47,7 @@ class ShareSheet @JvmOverloads constructor(
     enum class Mode(val title: String, val action: String) {
         COPY("复制到", "复制到此处"),
         MOVE("移动到", "移动到此处"),
-        EXPORT("导出到", "导出到这里")
+        EXPORT("导出到", "导出到此处")
     }
 
     var onCopy: ((File) -> Unit)? = null
