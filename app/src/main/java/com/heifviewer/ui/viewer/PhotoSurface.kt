@@ -1350,44 +1350,30 @@ import kotlin.math.roundToInt
         val top = (0 - centerY - oy) / k + imgH / 2f
         val right = (vpW - centerX - ox) / k + imgW / 2f
         val bottom = (vpH - centerY - oy) / k + imgH / 2f
+        // 放大态补丁必须盖满整个可见区域：5.5MP/长边预算只限制输出位图大小，
+        // 不能拿来裁原图区域。否则 2.25× 时可见原图约 20MP、只解中心 5.5MP，
+        // 中间一小块是 HDR 1:1 补丁、四周还是被放大的 2415 底图，就会出现
+        // “中间清晰、两侧糊且不像 HDR”的矩形断层。
         return padRect(
             (left + right) / 2f, (top + bottom) / 2f,
             right - left, bottom - top,
-            0.10f, 380f / k, 5_500_000L
+            0.05f, 160f / k
         )
     }
 
     /**
-     * 把"要看到的那一块"加上余量，再按像素预算和长边上限夹一次。
+     * 把"要看到的那一块"加上余量，并夹进原图范围。
      *
-     * 预取和放大时真正发出的请求**共用这一个函数**，所以两块框逐像素一致：
-     * `covers(旧补丁, 新要的框)` 一次就能过，放大那一刻不需要再解一块。
+     * 预取和放大时真正发出的请求共用这一个函数：只决定原图取哪一块，
+     * 不再用像素预算/长边裁原图区域；输出位图尺寸由 requestDetail 按屏幕密度限制，
+     * 保证任意倍率下补丁都完整盖住可见视口。
      */
     private fun padRect(cxs: Float, cys: Float, vw: Float, vh: Float,
-                        padFrac: Float, minMarginPx: Float, budgetPx: Long): Rect? {
-        var padX = max(vw * padFrac, minMarginPx)
-        var padY = max(vh * padFrac, minMarginPx)
-        var bw = vw + 2f * padX
-        var bh = vh + 2f * padY
-        if (budgetPx > 0) {
-            val area = bw.toDouble() * bh
-            if (area > budgetPx) {
-                val t = kotlin.math.sqrt(budgetPx / area).toFloat()
-                bw *= t
-                bh *= t
-            }
-        }
-        // 长边上限（外层按屏幕 1.24 倍算，夹到 2176..3674）：超了这里先夹，
-        // 否则解码侧会按 cap 缩一次，回来的采样密度就不是 1.0 了。
-        val cap = host?.detailMaxEdge() ?: 0
-        if (cap > 0) {
-            val lg = max(bw, bh)
-            if (lg > cap) {
-                val t = cap / lg
-                bw *= t
-                bh *= t
-            }
-        }
+                        padFrac: Float, minMarginPx: Float): Rect? {
+        val padX = max(vw * padFrac, minMarginPx)
+        val padY = max(vh * padFrac, minMarginPx)
+        val bw = vw + 2f * padX
+        val bh = vh + 2f * padY
         val w = min(bw, imgW)
         val h = min(bh, imgH)
         val l = (cxs - w / 2f).toInt().coerceIn(0, (imgW.toInt() - 1).coerceAtLeast(0))
@@ -1406,7 +1392,8 @@ import kotlin.math.roundToInt
         if (k <= 0f) return null
         val cxs = (vpW / 2f - centerX - ox) / k + imgW / 2f
         val cys = (vpH / 2f - centerY - oy) / k + imgH / 2f
-        return padRect(cxs, cys, vpW.toFloat(), vpH.toFloat(), 0.10f, 380f, 5_500_000L)
+        // 与放大到 1:1 时的 visibleSourceRect 完全同口径，预取那块可以直接复用。
+        return padRect(cxs, cys, vpW.toFloat(), vpH.toFloat(), 0.05f, 160f)
     }
 
     /**
