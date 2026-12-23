@@ -30,11 +30,11 @@ class AlbumNameSheet @JvmOverloads constructor(
     var onConfirm: ((String) -> Unit)? = null
 
     private val dim = View(context)
-    private val card = LinearLayout(context)
+    private val card = GlassCard(context)
     private val heading = TextView(context)
     private val input = EditText(context)
-    private val cancelBtn = TextView(context)
-    private val okBtn = TextView(context)
+    private val cancelBtn = DialogButton(context)
+    private val okBtn = DialogButton(context)
     private val bar = LinearLayout(context)
 
     init {
@@ -80,23 +80,14 @@ class AlbumNameSheet @JvmOverloads constructor(
         }
         cancelBtn.apply {
             text = "取消"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            isClickable = true
+            variant = DialogButton.Variant.TEXT
             setPadding(context.dpi(16f), 0, context.dpi(16f), 0)
-            Press.attach(this)
             setOnClickListener { dismiss() }
         }
         okBtn.apply {
             text = "确定"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            isClickable = true
+            variant = DialogButton.Variant.TEXT
             setPadding(context.dpi(16f), 0, context.dpi(16f), 0)
-            Press.attach(this)
             setOnClickListener { commit() }
         }
         card.addView(bar, LinearLayout.LayoutParams(-1, -2))
@@ -136,6 +127,7 @@ class AlbumNameSheet @JvmOverloads constructor(
         if (card.childCount > 0) paint()
         input.setText(name)
         input.setSelection(0, input.text.length)
+        card.attachBackdrop(parent as? ViewGroup, exclude = this)
 
         visibility = VISIBLE
         dim.alpha = 0f
@@ -167,6 +159,7 @@ class AlbumNameSheet @JvmOverloads constructor(
                 card.alpha = 1f
                 card.scaleX = 1f
                 card.scaleY = 1f
+                card.releaseBackdrop()
             }.start()
     }
 
@@ -183,12 +176,7 @@ class AlbumNameSheet @JvmOverloads constructor(
     private fun paint() {
         val p = Theme.palette
         dim.setBackgroundColor(Color.argb(0x80, 0, 0, 0))
-        card.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = context.dp(22f)
-            setColor(p.card)
-            setStroke(1, p.hairline)
-        }
+        card.applyGlassSkin(22f)
         heading.setTextColor(p.textBright)
         input.setTextColor(p.textBright)
         input.setHintTextColor(p.textFaint)
@@ -197,7 +185,9 @@ class AlbumNameSheet @JvmOverloads constructor(
             cornerRadius = context.dp(10f)
             setColor(p.cell)
         }
-        cancelBtn.setTextColor(p.textDim)
-        okBtn.setTextColor(p.accent)
+        cancelBtn.textTint = p.textDim
+        okBtn.textTint = p.accent
+        cancelBtn.applySkin()
+        okBtn.applySkin()
     }
 }

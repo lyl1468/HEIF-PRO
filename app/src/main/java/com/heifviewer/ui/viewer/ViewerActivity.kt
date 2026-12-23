@@ -1648,6 +1648,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
             )
         )
+        root.overlay5 = taskProgress
 
         // 旧版滤镜编辑层保留代码引用但不挂到视图树；统一编辑层由 editSheet 接管
         filterSheet = FilterSheet(this)

@@ -1,12 +1,7 @@
 package com.heifviewer.ui.viewer
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RectF
 import android.graphics.Typeface
 import android.util.AttributeSet
 import android.view.Gravity
@@ -15,11 +10,10 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.heifviewer.ui.Chip
 import com.heifviewer.ui.Curves
-import com.heifviewer.ui.Frost
+import com.heifviewer.ui.DialogButton
+import com.heifviewer.ui.GlassCard
 import com.heifviewer.ui.Material
-import com.heifviewer.ui.Press
 import com.heifviewer.ui.Theme
 import com.heifviewer.ui.dialogWidth
 
@@ -75,11 +69,11 @@ class DeleteSheet @JvmOverloads constructor(
     private fun dp(v: Float) = v * density
 
     private val scrim = View(context)
-    private val card = BlurCard(context)
+    private val card = GlassCard(context)
     private val title = TextView(context)
     private val body = TextView(context)
-    private val cancel = TextView(context)
-    private val confirm = TextView(context)
+    private val cancel = DialogButton(context)
+    private val confirm = DialogButton(context)
 
     init {
         visibility = GONE
@@ -118,22 +112,13 @@ class DeleteSheet @JvmOverloads constructor(
             clipChildren = false
             clipToPadding = false
         }
-        cancel.isClickable = true
-        cancel.gravity = Gravity.CENTER
-        cancel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
-        cancel.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        cancel.variant = DialogButton.Variant.GLASS
+        confirm.variant = DialogButton.Variant.GLASS
         cancel.setOnClickListener { dismiss() }
-        confirm.isClickable = true
-        confirm.gravity = Gravity.CENTER
-        confirm.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
-        confirm.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         confirm.setOnClickListener {
             if (countdownLeft > 0 || !confirm.isEnabled) return@setOnClickListener
             onConfirm?.invoke()
         }
-        // 弹窗动作按钮走紧凑档 1.06：卡片本身不动，胀 1.2 会像整张卡在抖
-        Press.attach(cancel, Press.CHIP_SCALE)
-        Press.attach(confirm, Press.CHIP_SCALE)
         val h = dp(50f).toInt()
         row.addView(cancel, LinearLayout.LayoutParams(0, h, 1f))
         row.addView(confirm, LinearLayout.LayoutParams(0, h, 1f).apply { marginStart = dp(12f).toInt() })
@@ -155,16 +140,13 @@ class DeleteSheet @JvmOverloads constructor(
         body.setTextColor(p.textDim)
         body.text = bodyText ?: "可在 30 天内从“最近删除”中恢复。"
         cancel.text = cancelText ?: "取消"
-        cancel.setTextColor(p.textBright)
-        confirm.setTextColor(confirmTint ?: 0xFFFF453A.toInt())
+        cancel.textTint = p.textBright
+        confirm.textTint = confirmTint ?: 0xFFFF453A.toInt()
         applyConfirmState()
-        // 两颗按钮不再自带一层灰底：卡本身已经是磨砂玻璃，按钮只要那层玻璃壳
-        cancel.background = Chip.glass(context, 25f)
-        confirm.background = Chip.glass(context, 25f)
+        cancel.applySkin()
+        confirm.applySkin()
         scrim.setBackgroundColor(Color.argb(p.scrim, 0, 0, 0))
-        card.overlayColor = if (p.isDark) 0xE81A1A1C.toInt() else 0xF0FFFFFF.toInt()
-        card.rimColor = p.hairline
-        card.invalidate()
+        card.applyGlassSkin(Material.RADIUS_DIALOG)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -197,7 +179,7 @@ class DeleteSheet @JvmOverloads constructor(
         countdownLeft = confirmCountdownSeconds.coerceAtLeast(0)
         paintSkin()
         if (countdownLeft > 0) postDelayed(countdownTick, 1000L)
-        card.attachBackdrop(backdropRoot)
+        card.attachBackdrop(backdropRoot, exclude = this)
         visibility = VISIBLE
         scrim.animate().cancel()
         card.animate().cancel()
@@ -236,95 +218,5 @@ class DeleteSheet @JvmOverloads constructor(
             visibility = GONE
             card.releaseBackdrop()
         }.start()
-    }
-
-    /**
-     * 卡面：圆角裁剪的模糊照片 + 一档半透明色 + 发丝边。
-     *
-     * 背板是整屏抓的（缩到 1/7），所以画的时候只取"卡片在屏幕上占的那一块"，
-     * 看过去就是卡片自己在磨砂，而不是把一张整屏图压在卡片上。
-     */
-    private class BlurCard(ctx: Context) : LinearLayout(ctx) {
-
-        var overlayColor = 0xF0FFFFFF.toInt()
-        var rimColor = 0x1F000000
-
-        private val density = resources.displayMetrics.density
-        private fun dp(v: Float) = v * density
-
-        private var bmp: Bitmap? = null
-        private var rootRef: ViewGroup? = null
-        private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-        private val solid = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-        private val clip = Path()
-        private val src = android.graphics.Rect()
-        private val dst = RectF()
-        private val radius = dp(Material.RADIUS_DIALOG)
-
-        init {
-            setWillNotDraw(false)
-            // 子按钮按压放大时不能裁切（卡面圆角由 onDraw 自己画）
-            clipChildren = false
-            clipToPadding = false
-        }
-
-        fun attachBackdrop(root: ViewGroup?) {
-            releaseBackdrop()
-            rootRef = root
-            bmp = root?.let { runCatching { Frost.backdrop(it, exclude = this) }.getOrNull() }
-            invalidate()
-        }
-
-        fun releaseBackdrop() {
-            bmp?.recycle()
-            bmp = null
-            rootRef = null
-            invalidate()
-        }
-
-        override fun onDetachedFromWindow() {
-            releaseBackdrop()
-            super.onDetachedFromWindow()
-        }
-
-        override fun onDraw(c: Canvas) {
-            val w = width.toFloat()
-            val h = height.toFloat()
-            if (w <= 0f || h <= 0f) return
-            clip.reset()
-            clip.addRoundRect(0f, 0f, w, h, radius, radius, Path.Direction.CW)
-
-            val save = c.save()
-            c.clipPath(clip)
-
-            val b = bmp
-            val root = rootRef
-            if (b != null && root != null && root.width > 0) {
-                // 卡片在 root 里的位置 → 换算到缩小后的背板坐标
-                val me = IntArray(2)
-                val top = IntArray(2)
-                getLocationInWindow(me)
-                root.getLocationInWindow(top)
-                val s = b.width.toFloat() / root.width.toFloat()
-                val dx = (me[0] - top[0]).toFloat() * s
-                val dy = (me[1] - top[1]).toFloat() * s
-                src.set(
-                    dx.toInt(), dy.toInt(),
-                    (dx + w * s).toInt(), (dy + h * s).toInt()
-                )
-                dst.set(0f, 0f, w, h)
-                paint.alpha = 255
-                c.drawBitmap(b, src, dst, paint)
-            }
-
-            solid.color = overlayColor
-            c.drawRect(0f, 0f, w, h, solid)
-            c.restoreToCount(save)
-
-            rim.color = rimColor
-            rim.strokeWidth = dp(0.5f)
-            c.drawRoundRect(dp(0.25f), dp(0.25f), w - dp(0.25f), h - dp(0.25f), radius, radius, rim)
-        }
     }
 }

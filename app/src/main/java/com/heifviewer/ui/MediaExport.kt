@@ -46,7 +46,11 @@ object MediaExport {
             val out = uniqueOut(targetDir, stem, if (isVideo) srcExt else "jpg")
             val t = File(targetDir, out.name + ".tmp")
             tmp = t
-            val result = if (isVideo) {
+            val isJpegSource = !isVideo && (name.endsWith(".jpg", ignoreCase = true) ||
+                name.endsWith(".jpeg", ignoreCase = true))
+            val result = if (isVideo || isJpegSource) {
+                // 视频原样复制；JPG/Ultra HDR JPG 也直接复制：不重编码既保留原始增益图与画质，
+                // 又避免把 7680×4320 的大疆 HDR 图重新解成 F16 再编码一次
                 exportVideo(context, uri, t, out, cancelled)
             } else {
                 exportPhoto(context, uri, t, out, cancelled)
@@ -114,7 +118,7 @@ object MediaExport {
         if (srcHlg || srcGain) {
             try {
                 if (srcHlg) {
-                    val exp = ToneGrading.exportHdrFromHeif(context, uri, FujiLuts.GAMUT_F, ToneSettings())
+                    val exp = ToneGrading.exportHdrFromHeif(context, uri, FujiLuts.GAMUT_F, ToneSettings(), cancelled)
                     if (exp != null) {
                         try {
                             hdrBytes = UltraHdr.encode(exp.base, exp.gain, exp.gainMaxLog)
@@ -126,13 +130,17 @@ object MediaExport {
                 } else {
                     var f16: Bitmap? = null
                     try {
-                        val g = HeifLoader.decodeFilterGainLinear(context, uri, maxDim)
+                        val g = HeifLoader.decodeFilterGainLinear(context, uri, maxDim, cancelled)
                         f16 = g?.bitmap
                         val gamut = g?.gamut ?: FujiLuts.GAMUT_709
                         val src = f16
                         if (src != null) {
                             f16 = null
-                            val exp = ToneGrading.exportHdr(src, gamut, ToneSettings())
+                            if (cancelled()) {
+                                src.takeIf { !it.isRecycled }?.recycle()
+                                return CANCELLED
+                            }
+                            val exp = ToneGrading.exportHdr(src, gamut, ToneSettings(), cancelled = cancelled)
                             if (exp != null) {
                                 try {
                                     hdrBytes = UltraHdr.encode(exp.base, exp.gain, exp.gainMaxLog)

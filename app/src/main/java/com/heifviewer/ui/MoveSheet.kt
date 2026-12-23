@@ -12,6 +12,7 @@ import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -68,7 +69,7 @@ class MoveSheet @JvmOverloads constructor(
     private var fired = false
 
     private val scrim = View(context)
-    private val card = LinearLayout(context)
+    private val card = GlassCard(context)
     private val backBtn = GlassButton(context)
     private val title = TextView(context)
     private val newBtn = GlassButton(context)
@@ -79,12 +80,12 @@ class MoveSheet @JvmOverloads constructor(
     /** 第一层固定在最下面的「全部文件」：分隔线 + 一行。不跟着上面的相簿列表滚 */
     private val allBlock = LinearLayout(context)
     private val allRow = LinearLayout(context)
-    private val moveBtn = TextView(context)
-    private val copyBtn = TextView(context)
+    private val moveBtn = DialogButton(context)
+    private val copyBtn = DialogButton(context)
 
     /** 新建文件夹的小卡：自己画一层，不借系统对话框（那套跟相册的两套皮肤对不上） */
     private val newDim = View(context)
-    private val newCard = LinearLayout(context)
+    private val newCard = GlassCard(context)
     private val newInput = EditText(context)
 
     /** "所有文件"的根 */
@@ -126,7 +127,7 @@ class MoveSheet @JvmOverloads constructor(
         card.isClickable = true
         card.noFocusFrame()
         card.elevation = context.dp(26f)
-        card.clipToOutline = true
+        card.clipChildren = true
         val screenW = resources.displayMetrics.widthPixels
         val w = context.dialogWidth(screenW, wide = true)
         // 高度锁死成屏高的固定比例：列表长短只影响内部滚动，卡片本身不跟着伸缩
@@ -148,7 +149,7 @@ class MoveSheet @JvmOverloads constructor(
         backBtn.isClickable = true
         backBtn.setOnClickListener { if (cur == null) dismiss() else goUp() }
         backBtn.iconInset(11f)
-        Press.attach(backBtn, backBtn, 0.92f)
+        Press.attach(backBtn, backBtn, 0.92f, unclip = false)
         title.gravity = Gravity.CENTER
         title.includeFontPadding = false
         title.maxLines = 1
@@ -156,7 +157,7 @@ class MoveSheet @JvmOverloads constructor(
         newBtn.isClickable = true
         newBtn.setPadding(context.dpi(14f), 0, context.dpi(14f), 0)
         newBtn.setOnClickListener { askNewFolder() }
-        Press.attach(newBtn, newBtn, 0.92f)
+        Press.attach(newBtn, newBtn, 0.92f, unclip = false)
         head.addView(backBtn, LinearLayout.LayoutParams(context.dpi(40f), context.dpi(40f)))
         head.addView(title, LinearLayout.LayoutParams(0, context.dpi(40f), 1f))
         head.addView(newBtn, LinearLayout.LayoutParams(-2, context.dpi(32f)))
@@ -191,13 +192,10 @@ class MoveSheet @JvmOverloads constructor(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(context.dpi(14f), context.dpi(12f), context.dpi(14f), context.dpi(14f))
         }
-        listOf(moveBtn to "移动到这里", copyBtn to "复制到这里").forEach { (b, label) ->
-            b.text = label
-            b.gravity = Gravity.CENTER
-            b.includeFontPadding = false
-            b.isClickable = true
-            Press.attach(b)
-        }
+        moveBtn.text = "移动到这里"
+        copyBtn.text = "复制到这里"
+        moveBtn.variant = DialogButton.Variant.PRIMARY
+        copyBtn.variant = DialogButton.Variant.SECONDARY
         moveBtn.setOnClickListener { fire(true) }
         copyBtn.setOnClickListener { fire(false) }
         // 左边复制、右边移动（移动是主操作，落在拇指更好够的右侧）
@@ -220,7 +218,7 @@ class MoveSheet @JvmOverloads constructor(
         newCard.visibility = GONE
         newDim.elevation = context.dp(28f)
         newCard.elevation = context.dp(30f)
-        newCard.clipToOutline = true
+        newCard.clipChildren = true
         newCard.isClickable = true
         val nw = context.dialogWidth(screenW)
         addView(newCard, LayoutParams(nw, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
@@ -261,6 +259,7 @@ class MoveSheet @JvmOverloads constructor(
         paintSkin()
         rebuildRows()
         scroll.scrollTo(0, 0)
+        card.attachBackdrop(parent as? ViewGroup, exclude = this)
         visibility = VISIBLE
         scrim.animate().cancel()
         card.animate().cancel()
@@ -282,6 +281,8 @@ class MoveSheet @JvmOverloads constructor(
             .setInterpolator(Curves.Decel)
             .withEndAction {
                 visibility = GONE
+                card.releaseBackdrop()
+                newCard.releaseBackdrop()
                 onClosed?.invoke()
             }.start()
     }
@@ -298,6 +299,8 @@ class MoveSheet @JvmOverloads constructor(
                 card.alpha = 1f
                 card.scaleX = 1f
                 card.scaleY = 1f
+                card.releaseBackdrop()
+                newCard.releaseBackdrop()
                 onClosed?.invoke()
             }.start()
     }
@@ -306,12 +309,7 @@ class MoveSheet @JvmOverloads constructor(
 
     private fun paintSkin() {
         val p = Theme.palette
-        card.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = context.dp(Material.RADIUS_SHEET)
-            setColor(p.card)
-            setStroke(1, p.hairline)
-        }
+        card.applyGlassSkin(Material.RADIUS_SHEET)
         scrim.setBackgroundColor(Color.argb(p.scrim, 0, 0, 0))
 
         backBtn.iconRes = if (cur == null) R.drawable.ic_close_x else R.drawable.ic_chevron_left
@@ -328,30 +326,9 @@ class MoveSheet @JvmOverloads constructor(
     }
 
     /** 移动是这一屏唯一的主按钮（蓝），复制退成同底色的次要按钮 */
-    private fun paintButton(b: TextView) {
-        val p = Theme.palette
-        val primary = b === moveBtn
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        b.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        b.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = context.dp(23f)
-            when {
-                !b.isEnabled -> setColor(p.cell)
-                primary -> setColor(p.accent)
-                else -> {
-                    setColor(p.cell)
-                    setStroke(1, p.hairline)
-                }
-            }
-        }
-        b.setTextColor(
-            when {
-                !b.isEnabled -> p.textFaint
-                primary -> Color.WHITE
-                else -> p.text
-            }
-        )
+    private fun paintButton(b: DialogButton) {
+        b.variant = if (b === moveBtn) DialogButton.Variant.PRIMARY else DialogButton.Variant.SECONDARY
+        b.applySkin()
     }
 
     // ---------------------------------------------------------------- 目录
@@ -616,6 +593,7 @@ class MoveSheet @JvmOverloads constructor(
     private fun askNewFolder() {
         if (cur == null) return
         if (newCard.childCount == 0) buildNewCard()
+        newCard.attachBackdrop(parent as? ViewGroup, exclude = this)
         newInput.setText("")
         newDim.alpha = 0f
         newDim.visibility = View.VISIBLE
@@ -653,18 +631,14 @@ class MoveSheet @JvmOverloads constructor(
                 newCard.visibility = GONE
                 newDim.visibility = GONE
                 newCard.translationY = 0f
+                newCard.releaseBackdrop()
             }.start()
     }
 
     private fun buildNewCard() {
         val p = Theme.palette
         newDim.setBackgroundColor(Color.argb(0x80, 0, 0, 0))
-        newCard.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = context.dp(22f)
-            setColor(p.card)
-            setStroke(1, p.hairline)
-        }
+        newCard.applyGlassSkin(22f)
         val t = TextView(context).apply {
             text = "新建文件夹"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
@@ -701,27 +675,18 @@ class MoveSheet @JvmOverloads constructor(
             gravity = Gravity.CENTER_VERTICAL or Gravity.END
             setPadding(0, context.dpi(8f), context.dpi(8f), context.dpi(8f))
         }
-        val cancel = TextView(context).apply {
+        val cancel = DialogButton(context).apply {
             text = "取消"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setTextColor(p.textDim)
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            isClickable = true
+            variant = DialogButton.Variant.TEXT
+            textTint = p.textDim
             setPadding(context.dpi(16f), 0, context.dpi(16f), 0)
-            Press.attach(this)
             setOnClickListener { hideNew() }
         }
-        val ok = TextView(context).apply {
+        val ok = DialogButton(context).apply {
             text = "新建"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setTextColor(p.accent)
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            isClickable = true
+            variant = DialogButton.Variant.TEXT
+            textTint = p.accent
             setPadding(context.dpi(16f), 0, context.dpi(16f), 0)
-            Press.attach(this)
             setOnClickListener { commitNew() }
         }
         bar.addView(cancel, LinearLayout.LayoutParams(-2, context.dpi(44f)))

@@ -1,14 +1,9 @@
 package com.heifviewer.ui.viewer
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
-import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.util.AttributeSet
@@ -20,9 +15,9 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.heifviewer.R
-import com.heifviewer.ui.Chip
 import com.heifviewer.ui.Curves
-import com.heifviewer.ui.Frost
+import com.heifviewer.ui.DialogButton
+import com.heifviewer.ui.GlassCard
 import com.heifviewer.ui.Material
 import com.heifviewer.ui.Press
 import com.heifviewer.ui.Theme
@@ -52,16 +47,16 @@ class ExportSheet @JvmOverloads constructor(
     private fun dp(v: Float) = v * density
 
     private val scrim = View(context)
-    private val card = BlurCard(context)
+    private val card = GlassCard(context)
     private val title = TextView(context)
     private val subtitle = TextView(context)
-    private val saveBtn = TextView(context)
+    private val saveBtn = DialogButton(context)
     private val relayCard = LinearLayout(context)
     private val relayIcon = ImageView(context)
     private val relayTitle = TextView(context)
     private val relaySub = TextView(context)
     private val relayChevron = ImageView(context)
-    private val cancelBtn = TextView(context)
+    private val cancelBtn = DialogButton(context)
 
     init {
         visibility = GONE
@@ -97,19 +92,11 @@ class ExportSheet @JvmOverloads constructor(
 
         val btnH = dp(48f).toInt()
         val gap = dp(10f).toInt()
-        val btnTypeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 
-        fun setupButton(btn: TextView, label: String) {
-            btn.text = label
-            btn.isClickable = true
-            btn.gravity = Gravity.CENTER
-            btn.includeFontPadding = false
-            btn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
-            btn.typeface = btnTypeface
-            Press.attach(btn, Press.CHIP_SCALE)
-        }
-        setupButton(saveBtn, "存为新图")
-        setupButton(cancelBtn, "取消")
+        saveBtn.text = "存为新图"
+        saveBtn.variant = DialogButton.Variant.PRIMARY
+        cancelBtn.text = "取消"
+        cancelBtn.variant = DialogButton.Variant.GLASS
         saveBtn.setOnClickListener { choose(onSave) }
         cancelBtn.setOnClickListener { dismiss() }
 
@@ -119,7 +106,7 @@ class ExportSheet @JvmOverloads constructor(
         relayCard.setPadding(dp(13f).toInt(), 0, dp(12f).toInt(), 0)
         relayCard.isClickable = true
         relayCard.setOnClickListener { choose(onRelay) }
-        Press.attach(relayCard, Press.CHIP_SCALE)
+        Press.attach(relayCard, Press.CHIP_SCALE, unclip = false)
 
         val badge = FrameLayout(context)
         val badgeBg = GradientDrawable().apply {
@@ -172,6 +159,9 @@ class ExportSheet @JvmOverloads constructor(
         val actionRow = LinearLayout(context)
         actionRow.orientation = LinearLayout.HORIZONTAL
         actionRow.gravity = Gravity.CENTER_VERTICAL
+        // 行高等于按钮高度，放开子视图裁切让 1.06 的按压胀幅完整显示；卡片内边距兜底
+        actionRow.clipChildren = false
+        actionRow.clipToPadding = false
         actionRow.addView(
             saveBtn,
             LinearLayout.LayoutParams(0, btnH, 1f)
@@ -195,13 +185,8 @@ class ExportSheet @JvmOverloads constructor(
         val p = Theme.palette
         title.setTextColor(p.textBright)
         subtitle.setTextColor(p.textSecondary)
-        saveBtn.setTextColor(Color.WHITE)
-        // 主操作：强调色实底
-        saveBtn.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(24f)
-            setColor(p.accent)
-        }
+        saveBtn.applySkin()
+        cancelBtn.applySkin()
         // 接力编辑：蓝 → 靛紫渐变卡片，带内高光描边
         relayCard.background = GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(p.accent, RELAY_END)
@@ -213,12 +198,8 @@ class ExportSheet @JvmOverloads constructor(
         relayCard.elevation = dp(6f)
         relayTitle.setTextColor(Color.WHITE)
         relaySub.setTextColor(0xD1FFFFFF.toInt())
-        cancelBtn.setTextColor(p.textBright)
-        cancelBtn.background = Chip.glass(context, 24f)
         scrim.setBackgroundColor(Color.argb(p.scrim, 0, 0, 0))
-        card.overlayColor = if (p.isDark) 0xE81A1A1C.toInt() else 0xF0FFFFFF.toInt()
-        card.rimColor = p.hairline
-        card.invalidate()
+        card.applyGlassSkin(Material.RADIUS_DIALOG)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -246,7 +227,7 @@ class ExportSheet @JvmOverloads constructor(
     fun open(backdropRoot: ViewGroup? = null) {
         if (visibility == VISIBLE) return
         paintSkin()
-        card.attachBackdrop(backdropRoot)
+        card.attachBackdrop(backdropRoot, exclude = this)
         visibility = VISIBLE
         scrim.animate().cancel()
         card.animate().cancel()
@@ -282,87 +263,5 @@ class ExportSheet @JvmOverloads constructor(
             visibility = GONE
             card.releaseBackdrop()
         }.start()
-    }
-
-    private class BlurCard(ctx: Context) : LinearLayout(ctx) {
-
-        var overlayColor = 0xF0FFFFFF.toInt()
-        var rimColor = 0x1F000000
-
-        private val density = resources.displayMetrics.density
-        private fun dp(v: Float) = v * density
-
-        private var bmp: Bitmap? = null
-        private var rootRef: ViewGroup? = null
-        private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-        private val solid = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-        private val clip = Path()
-        private val src = android.graphics.Rect()
-        private val dst = RectF()
-        private val radius = dp(Material.RADIUS_DIALOG)
-
-        init {
-            setWillNotDraw(false)
-            clipChildren = false
-            clipToPadding = false
-        }
-
-        fun attachBackdrop(root: ViewGroup?) {
-            releaseBackdrop()
-            rootRef = root
-            bmp = root?.let { runCatching { Frost.backdrop(it, exclude = this) }.getOrNull() }
-            invalidate()
-        }
-
-        fun releaseBackdrop() {
-            bmp?.recycle()
-            bmp = null
-            rootRef = null
-            invalidate()
-        }
-
-        override fun onDetachedFromWindow() {
-            releaseBackdrop()
-            super.onDetachedFromWindow()
-        }
-
-        override fun onDraw(c: Canvas) {
-            val w = width.toFloat()
-            val h = height.toFloat()
-            if (w <= 0f || h <= 0f) return
-            clip.reset()
-            clip.addRoundRect(0f, 0f, w, h, radius, radius, Path.Direction.CW)
-
-            val save = c.save()
-            c.clipPath(clip)
-
-            val b = bmp
-            val root = rootRef
-            if (b != null && root != null && root.width > 0) {
-                val me = IntArray(2)
-                val top = IntArray(2)
-                getLocationInWindow(me)
-                root.getLocationInWindow(top)
-                val s = b.width.toFloat() / root.width.toFloat()
-                val dx = (me[0] - top[0]).toFloat() * s
-                val dy = (me[1] - top[1]).toFloat() * s
-                src.set(
-                    dx.toInt(), dy.toInt(),
-                    (dx + w * s).toInt(), (dy + h * s).toInt()
-                )
-                dst.set(0f, 0f, w, h)
-                paint.alpha = 255
-                c.drawBitmap(b, src, dst, paint)
-            }
-
-            solid.color = overlayColor
-            c.drawRect(0f, 0f, w, h, solid)
-            c.restoreToCount(save)
-
-            rim.color = rimColor
-            rim.strokeWidth = dp(0.5f)
-            c.drawRoundRect(dp(0.25f), dp(0.25f), w - dp(0.25f), h - dp(0.25f), radius, radius, rim)
-        }
     }
 }

@@ -844,6 +844,7 @@ object ToneGrading {
      */
     private fun exportHdrCore(
         sw: Int, sh: Int, rot: Int, mirror: Int, gamut: Int, tone: ToneSettings,
+        cancelled: () -> Boolean = { false },
         readBand: (sy: Int, rows: Int) -> java.nio.ShortBuffer?
     ): HdrExport? {
         val r = ((rot % 4) + 4) % 4
@@ -861,7 +862,7 @@ object ToneGrading {
         val mrn = if (mirror == 1) sw - 1 else -1   // mirror==1 时镜像 x；-1 表示不镜像
         var sy = 0
         var failed = false
-        while (sy < sh && !failed) {
+        while (sy < sh && !failed && !cancelled()) {
             val rows = min(bandRows, sh - sy)
             val sb = readBand(sy, rows)
             if (sb == null) {
@@ -887,6 +888,7 @@ object ToneGrading {
                 val o = IntArray(2)
                 var localMax = 0
                 for (dy in dy0 until dy1) {
+                    if ((dy and 63) == 0 && cancelled()) return
                     val yAbs = sy + dy
                     val rowPix = dy * sw
                     for (sx in 0 until sw) {
@@ -942,7 +944,7 @@ object ToneGrading {
             base.setPixels(strip, 0, stripW, dstX, dstY, stripW, stripH)
             sy += rows
         }
-        if (failed) {
+        if (failed || cancelled()) {
             base.takeIf { !it.isRecycled }?.recycle()
             return null
         }
@@ -972,7 +974,8 @@ object ToneGrading {
      * 不需要新的 JNI 符号（原生 .so 是预编译的），峰值内存只有一个条带 F16 + SDR 底图。
      */
     fun exportHdrFromHeif(context: android.content.Context, uri: android.net.Uri,
-                          gamut: Int, tone: ToneSettings): HdrExport? {
+                          gamut: Int, tone: ToneSettings,
+                          cancelled: () -> Boolean = { false }): HdrExport? {
         val raw = runCatching { com.heifviewer.HeifLoader.probeOf(context, uri) }.getOrNull() ?: return null
         val sw = raw[0]
         val sh = raw[1]
@@ -986,7 +989,7 @@ object ToneGrading {
             val buf = java.nio.ByteBuffer.allocateDirect(sw * bandRows * 8)
                 .order(java.nio.ByteOrder.nativeOrder())
             val cs = android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.LINEAR_EXTENDED_SRGB)
-            exportHdrCore(sw, sh, rot, mirror, gamut, tone) { sy, rows ->
+            exportHdrCore(sw, sh, rot, mirror, gamut, tone, cancelled) { sy, rows ->
                 val band = runCatching {
                     Bitmap.createBitmap(sw, rows, Bitmap.Config.RGBA_F16, false, cs)
                 }.getOrNull() ?: return@exportHdrCore null
@@ -1012,7 +1015,8 @@ object ToneGrading {
      * 整图 HLG 导出请走 [exportHdrFromHeif] 的条带解码路径。
      */
     fun exportHdr(f16: Bitmap, gamut: Int, tone: ToneSettings,
-                  rot: Int = 0, mirror: Int = 0): HdrExport? {
+                  rot: Int = 0, mirror: Int = 0,
+                  cancelled: () -> Boolean = { false }): HdrExport? {
         if (f16.config != Bitmap.Config.RGBA_F16) return null
         val sw = f16.width
         val sh = f16.height
@@ -1024,7 +1028,7 @@ object ToneGrading {
         if (!copied) return null
         buf.rewind()
         val all = buf.asShortBuffer()
-        return exportHdrCore(sw, sh, rot, mirror, gamut, tone) { sy, rows ->
+        return exportHdrCore(sw, sh, rot, mirror, gamut, tone, cancelled) { sy, rows ->
             val d = all.duplicate()
             d.position(sy * sw * 4)
             d.limit((sy + rows) * sw * 4)

@@ -33,7 +33,7 @@ class AlbumMenu @JvmOverloads constructor(
     var onHide: (() -> Unit)? = null
 
     private val scrim = View(context)
-    private val card = LinearLayout(context)
+    private val card = GlassCard(context)
     private val renameRow: TextView
     private val revealRow: TextView
     private val hideRow: TextView
@@ -76,7 +76,7 @@ class AlbumMenu @JvmOverloads constructor(
             setColor(Color.TRANSPARENT)
         }
         setOnClickListener { onClick() }
-        Press.attach(this, 0.96f)
+        Press.attach(this, 0.96f, unclip = false)
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, context.dpi(46f)
         )
@@ -85,6 +85,7 @@ class AlbumMenu @JvmOverloads constructor(
     /** [anchor] 是卡片在窗口里的矩形，调用前浮层必须已经铺满屏幕 */
     fun show(anchor: RectF) {
         // GONE 的视图不参与测量，宽高要等这一帧可见之后才有值
+        card.attachBackdrop(parent as? ViewGroup, exclude = this)
         visibility = VISIBLE
         scrim.alpha = 0f
         card.alpha = 0f
@@ -135,6 +136,7 @@ class AlbumMenu @JvmOverloads constructor(
                 card.alpha = 1f
                 card.scaleX = 1f
                 card.scaleY = 1f
+                card.releaseBackdrop()
             }.start()
     }
 
@@ -145,12 +147,7 @@ class AlbumMenu @JvmOverloads constructor(
     private fun paint() {
         val p = Theme.palette
         scrim.setBackgroundColor(Color.argb(0x66, 0, 0, 0))
-        card.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = context.dp(18f)
-            setColor(p.card)
-            setStroke(1, p.hairline)
-        }
+        card.applyGlassSkin(18f)
         listOf(renameRow, revealRow).forEach {
             it.setTextColor(p.text)
             it.typeface = Typeface.create("sans-serif", Typeface.NORMAL)

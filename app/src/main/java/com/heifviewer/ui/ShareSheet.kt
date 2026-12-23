@@ -13,6 +13,7 @@ import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.InputMethodManager
@@ -62,7 +63,7 @@ class ShareSheet @JvmOverloads constructor(
     private val storageRoot: File = Environment.getExternalStorageDirectory()
 
     private val scrim = View(context)
-    private val card = LinearLayout(context)
+    private val card = GlassCard(context)
     private val backBtn = GlassButton(context)
     private val title = TextView(context)
     private val newBtn = TextView(context)
@@ -80,13 +81,13 @@ class ShareSheet @JvmOverloads constructor(
     private val shareRow = LinearLayout(context)
 
     private val foot = LinearLayout(context)
-    private val copyBtn = TextView(context)
-    private val moveBtn = TextView(context)
-    private val exportBtn = TextView(context)
+    private val copyBtn = DialogButton(context)
+    private val moveBtn = DialogButton(context)
+    private val exportBtn = DialogButton(context)
 
     /** 新建文件夹的小卡，和 MoveSheet 同一套做法 */
     private val newDim = View(context)
-    private val newCard = LinearLayout(context)
+    private val newCard = GlassCard(context)
     private val newInput = EditText(context)
 
     init {
@@ -104,7 +105,7 @@ class ShareSheet @JvmOverloads constructor(
         card.isClickable = true
         card.noFocusFrame()
         card.elevation = context.dp(26f)
-        card.clipToOutline = true
+        card.clipChildren = true
         val screenW = resources.displayMetrics.widthPixels
         val screenH = resources.displayMetrics.heightPixels
         val w = context.dialogWidth(screenW, wide = true)
@@ -122,7 +123,7 @@ class ShareSheet @JvmOverloads constructor(
         backBtn.isClickable = true
         backBtn.setOnClickListener { handleBack() }
         backBtn.iconInset(11f)
-        Press.attach(backBtn, backBtn, 0.92f)
+        Press.attach(backBtn, backBtn, 0.92f, unclip = false)
         header.addView(
             backBtn,
             FrameLayout.LayoutParams(context.dpi(40f), context.dpi(40f), Gravity.START or Gravity.CENTER_VERTICAL)
@@ -153,7 +154,7 @@ class ShareSheet @JvmOverloads constructor(
         newBtn.setPadding(context.dpi(13f), 0, context.dpi(13f), 0)
         newBtn.isClickable = true
         newBtn.setOnClickListener { askNewFolder() }
-        Press.attach(newBtn, newBtn, 0.92f)
+        Press.attach(newBtn, newBtn, 0.92f, unclip = false)
         header.addView(
             newBtn,
             FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, context.dpi(40f), Gravity.END or Gravity.CENTER_VERTICAL)
@@ -244,17 +245,17 @@ class ShareSheet @JvmOverloads constructor(
         val actionRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            // 按钮按压走紧凑档 1.06，行高恰好等于按钮高度：行本身放开裁切，
+            // 但外层 foot 的内边距足以兜住胀出来的那一圈，不会冲出弹窗
+            clipChildren = false
+            clipToPadding = false
         }
         listOf(copyBtn to "复制", moveBtn to "移动", exportBtn to "导出 JPG / HDR").forEach { (b, label) ->
             b.text = label
-            b.gravity = Gravity.CENTER
-            b.includeFontPadding = false
-            b.isSingleLine = true
-            b.isClickable = true
-            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            b.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            Press.attach(b)
         }
+        moveBtn.variant = DialogButton.Variant.PRIMARY
+        copyBtn.variant = DialogButton.Variant.SECONDARY
+        exportBtn.variant = DialogButton.Variant.SECONDARY
         copyBtn.setOnClickListener { fire(Action.COPY) }
         moveBtn.setOnClickListener { fire(Action.MOVE) }
         exportBtn.setOnClickListener { fire(Action.EXPORT) }
@@ -283,7 +284,7 @@ class ShareSheet @JvmOverloads constructor(
         newCard.isClickable = true
         newDim.elevation = context.dp(28f)
         newCard.elevation = context.dp(30f)
-        newCard.clipToOutline = true
+        newCard.clipChildren = true
         val nw = context.dialogWidth(screenW)
         addView(newCard, LayoutParams(nw, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
     }
@@ -336,6 +337,7 @@ class ShareSheet @JvmOverloads constructor(
         applyOrganize()
         rebuildRows()
         scroll.scrollTo(0, 0)
+        card.attachBackdrop(parent as? ViewGroup, exclude = this)
         visibility = VISIBLE
         scrim.animate().cancel()
         card.animate().cancel()
@@ -364,6 +366,8 @@ class ShareSheet @JvmOverloads constructor(
                 card.alpha = 1f
                 card.scaleX = 1f
                 card.scaleY = 1f
+                card.releaseBackdrop()
+                newCard.releaseBackdrop()
                 onClosed?.invoke()
             }.start()
     }
@@ -379,6 +383,8 @@ class ShareSheet @JvmOverloads constructor(
                 card.alpha = 1f
                 card.scaleX = 1f
                 card.scaleY = 1f
+                card.releaseBackdrop()
+                newCard.releaseBackdrop()
                 if (notify) onClosed?.invoke()
             }.start()
     }
@@ -391,12 +397,7 @@ class ShareSheet @JvmOverloads constructor(
 
     private fun paintSkin() {
         val p = Theme.palette
-        card.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = context.dp(Material.RADIUS_SHEET)
-            setColor(p.card)
-            setStroke(context.dpi(0.7f).coerceAtLeast(1), p.hairline)
-        }
+        card.applyGlassSkin(Material.RADIUS_SHEET)
         scrim.setBackgroundColor(Color.argb(p.scrim, 0, 0, 0))
         title.setTextColor(p.textBright)
 
@@ -408,34 +409,16 @@ class ShareSheet @JvmOverloads constructor(
 
         crumbFade.background = GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(p.card, Color.argb(0, Color.red(p.card), Color.green(p.card), Color.blue(p.card)))
+            intArrayOf(p.tintTop, Color.TRANSPARENT)
         )
         paintButton(copyBtn)
         paintButton(moveBtn)
         paintButton(exportBtn)
     }
 
-    private fun paintButton(b: TextView) {
-        val p = Theme.palette
-        val primary = b === moveBtn
-        b.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = context.dp(23f)
-            setColor(
-                when {
-                    !b.isEnabled -> p.cell
-                    primary -> p.accent
-                    else -> p.cell
-                }
-            )
-        }
-        b.setTextColor(
-            when {
-                !b.isEnabled -> p.textFaint
-                primary -> Color.WHITE
-                else -> p.text
-            }
-        )
+    private fun paintButton(b: DialogButton) {
+        b.variant = if (b === moveBtn) DialogButton.Variant.PRIMARY else DialogButton.Variant.SECONDARY
+        b.applySkin()
     }
 
     private fun paintNewBtn() {
@@ -812,6 +795,7 @@ class ShareSheet @JvmOverloads constructor(
         val dir = cur ?: return
         if (fired) return
         if (newCard.childCount == 0) buildNewCard()
+        newCard.attachBackdrop(parent as? ViewGroup, exclude = this)
         newInput.setText("")
         newDim.alpha = 0f
         newDim.visibility = View.VISIBLE
@@ -848,18 +832,14 @@ class ShareSheet @JvmOverloads constructor(
                 newCard.visibility = GONE
                 newDim.visibility = GONE
                 newCard.translationY = 0f
+                newCard.releaseBackdrop()
             }.start()
     }
 
     private fun buildNewCard() {
         val p = Theme.palette
         newDim.setBackgroundColor(Color.argb(0x80, 0, 0, 0))
-        newCard.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = context.dp(22f)
-            setColor(p.card)
-            setStroke(1, p.hairline)
-        }
+        newCard.applyGlassSkin(22f)
         val t = TextView(context).apply {
             text = "新建文件夹"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
@@ -896,27 +876,18 @@ class ShareSheet @JvmOverloads constructor(
             gravity = Gravity.CENTER_VERTICAL or Gravity.END
             setPadding(0, context.dpi(8f), context.dpi(8f), context.dpi(8f))
         }
-        val cancel = TextView(context).apply {
+        val cancel = DialogButton(context).apply {
             text = "取消"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setTextColor(p.textDim)
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            isClickable = true
+            variant = DialogButton.Variant.TEXT
+            textTint = p.textDim
             setPadding(context.dpi(16f), 0, context.dpi(16f), 0)
-            Press.attach(this)
             setOnClickListener { hideNew() }
         }
-        val ok = TextView(context).apply {
+        val ok = DialogButton(context).apply {
             text = "新建"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setTextColor(p.accent)
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            isClickable = true
+            variant = DialogButton.Variant.TEXT
+            textTint = p.accent
             setPadding(context.dpi(16f), 0, context.dpi(16f), 0)
-            Press.attach(this)
             setOnClickListener { commitNew() }
         }
         bar.addView(cancel, LinearLayout.LayoutParams(-2, context.dpi(44f)))

@@ -13,6 +13,7 @@ import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -32,14 +33,14 @@ class TaskProgress @JvmOverloads constructor(
     var onCancel: (() -> Unit)? = null
 
     private val scrim = View(context)
-    private val card = LinearLayout(context)
+    private val card = GlassCard(context)
     private val iconBox = FrameLayout(context)
     private val icon = ImageView(context)
     private val title = TextView(context)
     private val path = TextView(context)
     private val bar = RoundedProgressView(context)
     private val count = TextView(context)
-    private val cancelBtn = TextView(context)
+    private val cancelBtn = DialogButton(context)
 
     private var active = false
     private var cancelRequested = false
@@ -50,6 +51,13 @@ class TaskProgress @JvmOverloads constructor(
     private var dirText = ""
 
     private val showRunnable = Runnable { if (active) showNow() }
+
+    /** 分享与整理面板收起动画期间先抓到的背板可能带残影，等它退干净再刷新一次 */
+    private val refreshBackdrop = Runnable {
+        if (active && visibility == VISIBLE) {
+            card.attachBackdrop(parent as? ViewGroup, exclude = this)
+        }
+    }
 
     init {
         visibility = GONE
@@ -66,7 +74,7 @@ class TaskProgress @JvmOverloads constructor(
         card.isClickable = true
         card.noFocusFrame()
         card.elevation = context.dp(30f)
-        card.clipToOutline = true
+        card.clipChildren = true
         card.setPadding(context.dpi(24f), context.dpi(20f), context.dpi(24f), context.dpi(20f))
         val screenW = resources.displayMetrics.widthPixels
         val w = context.dialogWidth(screenW, wide = true)
@@ -126,13 +134,7 @@ class TaskProgress @JvmOverloads constructor(
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dpi(9f) }
         )
 
-        cancelBtn.gravity = Gravity.CENTER
-        cancelBtn.includeFontPadding = false
-        cancelBtn.isSingleLine = true
-        cancelBtn.isClickable = true
-        cancelBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        cancelBtn.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        Press.attach(cancelBtn)
+        cancelBtn.variant = DialogButton.Variant.SECONDARY
         cancelBtn.setOnClickListener {
             if (cancelRequested || !active) return@setOnClickListener
             cancelRequested = true
@@ -195,8 +197,10 @@ class TaskProgress @JvmOverloads constructor(
     fun finish() {
         active = false
         removeCallbacks(showRunnable)
+        removeCallbacks(refreshBackdrop)
         if (visibility != VISIBLE) {
             visibility = GONE
+            card.releaseBackdrop()
             return
         }
         scrim.animate().cancel()
@@ -211,6 +215,7 @@ class TaskProgress @JvmOverloads constructor(
                     card.scaleX = 1f
                     card.scaleY = 1f
                     scrim.alpha = 1f
+                    card.releaseBackdrop()
                 }
             }.start()
     }
@@ -226,7 +231,10 @@ class TaskProgress @JvmOverloads constructor(
         update(0)
         scrim.animate().cancel()
         card.animate().cancel()
+        card.attachBackdrop(parent as? ViewGroup, exclude = this)
         visibility = VISIBLE
+        removeCallbacks(refreshBackdrop)
+        postDelayed(refreshBackdrop, 190L)
         scrim.alpha = 0f
         card.alpha = 0f
         card.scaleX = 0.94f
@@ -238,12 +246,7 @@ class TaskProgress @JvmOverloads constructor(
 
     private fun paintSkin() {
         val p = Theme.palette
-        card.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = context.dp(34f)
-            setColor(p.card)
-            setStroke(context.dpi(0.7f).coerceAtLeast(1), p.hairline)
-        }
+        card.applyGlassSkin(34f)
         scrim.setBackgroundColor(Color.argb(maxOf(p.scrim, 0x55), 0, 0, 0))
         title.setTextColor(p.textBright)
         path.setTextColor(p.textDim)
@@ -262,13 +265,7 @@ class TaskProgress @JvmOverloads constructor(
     }
 
     private fun paintCancel() {
-        val p = Theme.palette
-        cancelBtn.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = context.dp(23f)
-            setColor(p.cell)
-        }
-        cancelBtn.setTextColor(if (cancelBtn.isEnabled) p.text else p.textFaint)
+        cancelBtn.applySkin()
     }
 
     private fun cancelTextState() = paintCancel()

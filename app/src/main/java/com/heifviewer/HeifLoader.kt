@@ -679,7 +679,9 @@ object HeifLoader {
      * - Apple HEIC：平台 SDR 底图 + oriented 增益图 → composeApple 满血 → RGBA_F16 线性。
      * 调用方需按返回的 [FilterGainLinear.gamut] 做 →F-Gamut 矩阵，再直接编 F-Log2 进 LUT。
      */
-    fun decodeFilterGainLinear(context: Context, uri: Uri, maxDim: Int = 1600): FilterGainLinear? {
+    fun decodeFilterGainLinear(context: Context, uri: Uri, maxDim: Int = 1600,
+                               cancelled: () -> Boolean = { false }): FilterGainLinear? {
+        if (cancelled()) return null
         if (JpegImage.isJpeg(context, uri)) {
             if (JpegImage.head(context, uri)?.gainMap != true) return null
             // 优先走自带的 Ultra HDR 解析（MPF + 增益图 XMP + 强制 F16 合成）：
@@ -693,7 +695,10 @@ object HeifLoader {
                 }.getOrNull()
                 bmp = d?.bitmap
             }
-            if (bmp == null) return null
+            if (bmp == null || cancelled()) {
+                bmp?.takeIf { !it.isRecycled }?.recycle()
+                return null
+            }
             if (bmp.config != Bitmap.Config.RGBA_F16) {
                 if (!bmp.isRecycled) bmp.recycle()
                 return null
@@ -702,8 +707,17 @@ object HeifLoader {
             // 增益图滤镜的线性母版：SDR 底图做骨架，高光只叠加增益图 > SDR 白 的部分。
             // 不再用整图均值系数（那会把暗部一起乘小 —— DJI 实测 norm≈0.51，死黑 +10.9%）。
             val gamut0 = gainMapGamut(context, uri)
+            if (cancelled()) {
+                if (!bmp.isRecycled) bmp.recycle()
+                return null
+            }
             val sdrBase = runCatching { decodeFilterSdrBase(context, uri, maxDim) }.getOrNull()
             if (sdrBase != null) {
+                if (cancelled()) {
+                    if (!sdrBase.isRecycled) sdrBase.recycle()
+                    if (!bmp.isRecycled) bmp.recycle()
+                    return null
+                }
                 val anchored = runCatching {
                     JpegImage.anchorGainScene(sdrBase, bmp, gamut0 == FujiLuts.GAMUT_P3)
                 }.getOrNull()
@@ -722,10 +736,20 @@ object HeifLoader {
         }
         if (isHeicUri(context, uri)) {
             val pg = appleGainOriented(context, uri) ?: return null
-            val base = platformDecode(context, uri, maxDim) ?: return null
+            if (cancelled()) {
+                pg.second.takeIf { !it.isRecycled }?.recycle()
+                return null
+            }
+            val base = platformDecode(context, uri, maxDim)
+            if (base == null || cancelled()) {
+                base?.takeIf { !it.isRecycled }?.recycle()
+                pg.second.takeIf { !it.isRecycled }?.recycle()
+                return null
+            }
             val kind = FujiLuts.gamutKindOf(base)
             if (kind < 0) {
                 if (!base.isRecycled) base.recycle()
+                pg.second.takeIf { !it.isRecycled }?.recycle()
                 return null
             }
             val pp = pg.first
@@ -733,6 +757,12 @@ object HeifLoader {
             val merged = JpegImage.composeApple(base, pg.second, pp, pk)
             if (merged == null) {
                 if (!base.isRecycled) base.recycle()
+                pg.second.takeIf { !it.isRecycled }?.recycle()
+                return null
+            }
+            if (cancelled()) {
+                if (!base.isRecycled) base.recycle()
+                if (!merged.isRecycled) merged.recycle()
                 return null
             }
             // 与 Ultra HDR JPG 同一口径：SDR 底图锚定 + 只叠增益图高于 SDR 白的高光层，
