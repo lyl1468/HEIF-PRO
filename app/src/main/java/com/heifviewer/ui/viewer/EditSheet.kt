@@ -3755,7 +3755,8 @@ class EditSheet @JvmOverloads constructor(
 
         fun acceptDetail(bmp: Bitmap?, src: Rect, dstW: Int, dstH: Int, seq: Int, raw: Boolean) {
             if (bmp == null) return
-            if (seq != detailReqSeq || !isDetailTab() || !isOpen()) {
+            if (seq != detailReqSeq || !isDetailTab() || !isOpen() ||
+                (tab != EditTab.CROP && !needsDetailPatch())) {
                 if (!bmp.isRecycled) bmp.recycle()
                 return
             }
@@ -3808,6 +3809,7 @@ class EditSheet @JvmOverloads constructor(
             main.removeCallbacks(detailRefresh)
             val need = isOpen() && (tab == EditTab.CROP || needsDetailPatch())
             if (need) main.postDelayed(detailRefresh, if (comparing) 30L else 140L)
+            else if (isOpen() && tab != EditTab.CROP) resetDetail()
         }
 
         private fun requestDetailNow() {
@@ -4689,6 +4691,13 @@ class EditSheet @JvmOverloads constructor(
                     moveTo(pts[0], pts[1]); lineTo(pts[2], pts[3]); lineTo(pts[4], pts[5]); lineTo(pts[6], pts[7]); close()
                 }
                 canvas.clipPath(clip)
+            } else {
+                // 裁切结果图与 1:1 细节补丁都只能显示在裁切输出范围内，补丁外扩的解码余量不能露出被裁掉的内容
+                val bmpClip = Path().apply {
+                    addRect(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), Path.Direction.CW)
+                    transform(m)
+                }
+                canvas.clipPath(bmpClip)
             }
             canvas.drawBitmap(bmp, m, bmpPaint)
             if (!comparing) {
