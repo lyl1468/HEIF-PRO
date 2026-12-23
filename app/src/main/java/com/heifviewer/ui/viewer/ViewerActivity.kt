@@ -181,6 +181,9 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
     private lateinit var moveSheet: com.heifviewer.ui.MoveSheet
     /** 底部唯一入口的「分享与整理」面板：复制/移动 + 精选集文件夹 + 其他文件夹 + 分享 */
     private lateinit var shareSheet: com.heifviewer.ui.ShareSheet
+    /** 导出 / 复制 / 移动的统一进度弹窗 */
+    private lateinit var taskProgress: com.heifviewer.ui.TaskProgress
+    @Volatile private var cancelRequested = false
 
     /** 回收站预览：这一轮只给"看"，不给收藏 / 删除 */
     /** 退场时顶 / 底浮层同一条淡出时长 */
@@ -1252,6 +1255,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
     }
 
     private fun handleBack() {
+        if (::taskProgress.isInitialized && taskProgress.isActive()) return
         // 编辑层开着：返回 = 取消，放弃本次调整并退出编辑
         if (editMode) {
             cancelEdit()
@@ -1259,7 +1263,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         }
         // 弹窗开着时返回键只关弹窗：用户刚看到"删除这张照片？"，按返回是想反悔，不是想退出查看器
         if (::shareSheet.isInitialized && shareSheet.isOpen()) {
-            shareSheet.dismiss()
+            shareSheet.handleBack()
             return
         }
         if (::moveSheet.isInitialized && moveSheet.isOpen()) {
@@ -1624,6 +1628,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         shareSheet = com.heifviewer.ui.ShareSheet(this)
         shareSheet.onCopy = { target -> transferFromViewer(target, copy = true) }
         shareSheet.onMove = { target -> transferFromViewer(target, copy = false) }
+        shareSheet.onExport = { target -> exportFromViewer(target) }
         shareSheet.onShare = { shareCurrent() }
         shareSheet.onOtherFolders = { openMoveSheet() }
         shareSheet.onClosed = { if (!isFinishing && !isDestroyed) showChrome() }
@@ -1635,6 +1640,14 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         )
         root.overlay3 = shareSheet
         shareSheet.setBottomInset(insetBottomPx)
+
+        taskProgress = com.heifviewer.ui.TaskProgress(this)
+        root.addView(
+            taskProgress,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
 
         // 旧版滤镜编辑层保留代码引用但不挂到视图树；统一编辑层由 editSheet 接管
         filterSheet = FilterSheet(this)
@@ -3954,15 +3967,28 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
      */
     private fun transferFromViewer(target: File, copy: Boolean) {
         if (index !in uris.indices) return
-        val src = uris[index].path?.let { File(it) } ?: return
+        val uri = uris[index]
+        val name = names.getOrElse(index) { uri.path?.let { File(it).name } ?: "photo" }
+        val isVid = PhotoLibrary.isVideoName(name)
+        val src = uri.path?.let { File(it) }
         val verb = if (copy) "复制" else "移动"
+        cancelRequested = false
+        taskProgress.onCancel = { cancelRequested = true }
+        root.bringChildToFront(taskProgress)
+        taskProgress.show(
+            "正在$verb", "取消$verb", target, 1, if (isVid) "项" else "张", delayMs = 300L
+        )
         Thread {
             var ok = false
-            val dstPath = if (src.isFile) {
+            var cancelled = false
+            var dstPath: String? = null
+            if (cancelRequested) {
+                cancelled = true
+            } else if (src != null && src.isFile) {
                 val same = !copy && src.parentFile?.absolutePath == target.absolutePath
                 if (same) {
                     ok = true
-                    src.absolutePath
+                    dstPath = src.absolutePath
                 } else {
                     val dst = com.heifviewer.ui.FileMoves.unique(target, src.name)
                     ok = if (copy) {
@@ -3975,25 +4001,29 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
                             MediaScannerConnection.scanFile(this, arrayOf(src.absolutePath), null, null)
                         }
                         MediaScannerConnection.scanFile(this, arrayOf(dst.absolutePath), null, null)
-                        dst.absolutePath
-                    } else {
-                        null
+                        dstPath = dst.absolutePath
                     }
                 }
-            } else {
-                null
             }
-            val from = src.absolutePath
+            val from = src?.absolutePath
             val to = dstPath
             runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (isFinishing || isDestroyed) {
+                    taskProgress.finish()
+                    return@runOnUiThread
+                }
+                taskProgress.finish()
+                if (cancelled) {
+                    Toast.makeText(this, "已取消$verb", Toast.LENGTH_SHORT).show()
+                    return@runOnUiThread
+                }
                 if (!ok) {
                     closeTransferSheets(quiet = false)
                     Toast.makeText(this, "无法$verb：目标文件夹没有写入权限", Toast.LENGTH_SHORT).show()
                     return@runOnUiThread
                 }
                 // 收藏是路径的记号：路径变了不跟着搬，收藏就丢了（必须在主线程落盘）
-                if (to != null && to != from && Favorites.isFav(from)) {
+                if (to != null && from != null && to != from && Favorites.isFav(from)) {
                     Favorites.setFavs(listOf(from), false)
                     Favorites.setFavs(listOf(to), true)
                 }
@@ -4003,6 +4033,39 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
                 } else {
                     finishNow()
                 }
+            }
+        }.start()
+    }
+
+    /** 导出当前这一张到指定文件夹：HDR 源输出 Ultra HDR JPEG，其余 JPG，视频原样复制 */
+    private fun exportFromViewer(target: File) {
+        if (index !in uris.indices) return
+        val uri = uris[index]
+        val name = names.getOrElse(index) { uri.path?.let { File(it).name } ?: "photo" }
+        val isVid = PhotoLibrary.isVideoName(name)
+        cancelRequested = false
+        taskProgress.onCancel = { cancelRequested = true }
+        root.bringChildToFront(taskProgress)
+        taskProgress.show(
+            "正在导出", "取消导出", target, 1, if (isVid) "项" else "张", delayMs = 0L
+        )
+        val app = applicationContext
+        Thread {
+            val r = com.heifviewer.ui.MediaExport.export(
+                app, uri, name, isVid, target
+            ) { cancelRequested }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) {
+                    taskProgress.finish()
+                    return@runOnUiThread
+                }
+                taskProgress.finish()
+                val msg = when (r) {
+                    com.heifviewer.ui.MediaExport.CANCELLED -> "已取消导出"
+                    com.heifviewer.ui.MediaExport.OK -> "已导出到“${target.name}”"
+                    else -> "导出失败：目标文件夹没有写入权限"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             }
         }.start()
     }

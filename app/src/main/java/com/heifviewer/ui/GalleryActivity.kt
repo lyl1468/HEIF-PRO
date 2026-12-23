@@ -114,6 +114,9 @@ class GalleryActivity : Activity() {
     /** 搬文件时的进度层（盖在整屏上，挡住误触） */
     private lateinit var busy: View
     private lateinit var busyLabel: TextView
+    /** 复制 / 移动 / 导出的统一进度弹窗 */
+    private lateinit var taskProgress: TaskProgress
+    @Volatile private var cancelRequested = false
     private var selecting = false
     /** 换肤交叉淡化时盖在最上面的旧帧；只允许存在一张 */
     private var themeOverlay: View? = null
@@ -404,6 +407,7 @@ class GalleryActivity : Activity() {
         shareSheet = ShareSheet(this)
         shareSheet.onCopy = { target -> performTransfer(target, copy = true) }
         shareSheet.onMove = { target -> performTransfer(target, copy = false) }
+        shareSheet.onExport = { target -> exportPicked(target) }
         shareSheet.onShare = { sharePicked() }
         shareSheet.onOtherFolders = { openOtherFoldersFromShare() }
         shareSheet.onClosed = { if (selecting && !transferring && !isFinishing && !isDestroyed) {
@@ -447,6 +451,13 @@ class GalleryActivity : Activity() {
         }
         findViewById<ViewGroup>(R.id.root).addView(
             busy,
+            android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        taskProgress = TaskProgress(this)
+        findViewById<ViewGroup>(R.id.root).addView(
+            taskProgress,
             android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             )
@@ -2377,15 +2388,27 @@ class GalleryActivity : Activity() {
         val items = transferItems
         if (items.isEmpty() || transferring) return
         transferring = true
+        cancelRequested = false
         moveSheet.closeQuietly()
-        showBusy(if (copy) "正在复制…" else "正在移动…")
         val total = items.size
+        val unit = if (items.any { it.isVideo }) "项" else "张"
+        val title = if (copy) "正在复制" else "正在移动"
+        val cancelText = if (copy) "取消复制" else "取消移动"
+        taskProgress.onCancel = { cancelRequested = true }
+        (findViewById<ViewGroup>(R.id.root)).bringChildToFront(taskProgress)
+        taskProgress.show(title, cancelText, target, total, unit, delayMs = 300L)
         Thread {
             var done = 0
             var failed = 0
+            var processed = 0
+            var cancelled = false
             val favOld = ArrayList<String>()
             val favNew = ArrayList<String>()
-            items.forEachIndexed { i, p ->
+            for (p in items) {
+                if (cancelRequested) {
+                    cancelled = true
+                    break
+                }
                 val src = p.uri.path?.let { File(it) }
                 var ok = false
                 if (src != null && src.isFile) {
@@ -2405,8 +2428,6 @@ class GalleryActivity : Activity() {
                             if (!copy) {
                                 // 旧路径"扫一遍"就是让它从媒体库里掉出去：文件已经不在了，
                                 // 扫描器找不到文件就会把那一行摘掉。
-                                // 千万别用按文件名兜底的那种删除 —— 名字此时已经指向新位置，
-                                // 那一删是把刚搬过去的文件从盘上抹掉（踩过，丢了图）。
                                 android.media.MediaScannerConnection.scanFile(
                                     this, arrayOf(src.absolutePath), null, null
                                 )
@@ -2418,26 +2439,93 @@ class GalleryActivity : Activity() {
                     }
                 }
                 if (ok) done++ else failed++
-                val n = i + 1
+                processed++
+                val n = processed
                 runOnUiThread {
-                    if (!isFinishing && !isDestroyed && busy.visibility == View.VISIBLE) {
-                        busyLabel.text =
-                            (if (copy) "正在复制 " else "正在移动 ") + "$n/$total"
+                    if (!isFinishing && !isDestroyed && taskProgress.isActive()) {
+                        taskProgress.update(n)
                     }
                 }
             }
-            // 收藏键必须在主线程改：它一落盘就会顺着监听回调把网格重排一遍，
-            // 在后台线程里改等于跨线程碰视图，直接抛 CalledFromWrongThreadException
+            if (processed < total && cancelRequested) cancelled = true
+            // 收藏键必须在主线程改：它一落盘就会顺着监听回调把网格重排一遍
             runOnUiThread {
                 transferring = false
-                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (isFinishing || isDestroyed) {
+                    taskProgress.finish()
+                    return@runOnUiThread
+                }
                 if (favOld.isNotEmpty()) {
                     Favorites.setFavs(favOld, false)
                     Favorites.setFavs(favNew, true)
                 }
-                hideBusy()
+                taskProgress.finish()
                 exitSelection()
-                Toast.makeText(this, resultText(copy, done, failed), Toast.LENGTH_SHORT).show()
+                val verb = if (copy) "复制" else "移动"
+                val msg = when {
+                    cancelled && done > 0 -> "已取消，已$verb $done 项"
+                    cancelled -> "已取消$verb"
+                    else -> resultText(copy, done, failed)
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                tree?.let { silentReload(it) }
+            }
+        }.start()
+    }
+
+    /** 导出选中的照片 / 视频到当前文件夹：HDR 源输出 Ultra HDR JPEG，其余输出 JPG，视频原样复制 */
+    private fun exportPicked(target: File) {
+        val items = transferItems.ifEmpty { pickedPhotos().distinctBy { it.uri.toString() } }
+        if (items.isEmpty() || transferring) return
+        transferring = true
+        transferItems = items
+        cancelRequested = false
+        val total = items.size
+        val unit = if (items.any { it.isVideo }) "项" else "张"
+        taskProgress.onCancel = { cancelRequested = true }
+        (findViewById<ViewGroup>(R.id.root)).bringChildToFront(taskProgress)
+        taskProgress.show("正在导出", "取消导出", target, total, unit, delayMs = 0L)
+        Thread {
+            var done = 0
+            var failed = 0
+            var processed = 0
+            var cancelled = false
+            for (p in items) {
+                if (cancelRequested) {
+                    cancelled = true
+                    break
+                }
+                val r = MediaExport.export(this, p.uri, p.name, p.isVideo, target) { cancelRequested }
+                if (r == MediaExport.CANCELLED) {
+                    cancelled = true
+                    break
+                }
+                if (r == MediaExport.OK) done++ else failed++
+                processed++
+                val n = processed
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && taskProgress.isActive()) {
+                        taskProgress.update(n)
+                    }
+                }
+            }
+            if (processed < total && cancelRequested) cancelled = true
+            runOnUiThread {
+                transferring = false
+                if (isFinishing || isDestroyed) {
+                    taskProgress.finish()
+                    return@runOnUiThread
+                }
+                taskProgress.finish()
+                exitSelection()
+                val msg = when {
+                    cancelled && done > 0 -> "已取消，已导出 $done 张"
+                    cancelled -> "已取消导出"
+                    failed == 0 -> "已导出 $done 张到“${target.name}”"
+                    done > 0 -> "已导出 $done 张，$failed 张失败"
+                    else -> "导出失败：目标文件夹没有写入权限"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                 tree?.let { silentReload(it) }
             }
         }.start()
@@ -2763,6 +2851,11 @@ class GalleryActivity : Activity() {
 
     @Deprecated("面板开着的时候，返回键先收面板；多选态先退多选")
     override fun onBackPressed() {
+        if (::taskProgress.isInitialized && taskProgress.isActive()) return
+        if (::shareSheet.isInitialized && shareSheet.isOpen()) {
+            shareSheet.handleBack()
+            return
+        }
         // 目标选择卡是最上面一层：返回键先把它收掉，别一按就把多选也退了
         if (::moveSheet.isInitialized && moveSheet.isOpen()) {
             moveSheet.dismiss()
