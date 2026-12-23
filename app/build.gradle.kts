@@ -13,8 +13,8 @@ android {
         // 设备最老到 Android 11，targetSdk 必须落在正式版本上：
         // 环境里只有 SDK 37（Android 17 预览）平台，填 37 会让国产 ROM 直接拒装。
         targetSdk = 34
-        versionCode = 564
-        versionName = "1.5.277"
+        versionCode = 566
+        versionName = "1.5.279"
 
         // 原生部分是预编译好的 libheifviewer.so，放在 src/main/jniLibs/<abi>/ 下，
         // 不走 CMake / externalNativeBuild —— 改 Kotlin 时不需要 NDK。

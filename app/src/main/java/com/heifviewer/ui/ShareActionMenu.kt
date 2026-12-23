@@ -50,9 +50,9 @@ class ShareActionMenu @JvmOverloads constructor(
         card.elevation = context.dp(18f)
         card.noFocusFrame()
 
-        addRow("分享", R.drawable.ic_share_line) { onShare?.invoke() }
-        addRow("复制", R.drawable.ic_copy_line) { onCopy?.invoke() }
-        addRow("移动", R.drawable.ic_move_line) { onMove?.invoke() }
+        addRow("分享", R.drawable.ic_share_sf) { onShare?.invoke() }
+        addRow("复制", R.drawable.ic_copy_sf) { onCopy?.invoke() }
+        addRow("移动", R.drawable.ic_move_sf) { onMove?.invoke() }
 
         // 导出合并回同一张菜单卡，只用一条分割线与上面三项隔开，不填色、不加衬底
         dividerWrap.noFocusFrame()
@@ -69,14 +69,14 @@ class ShareActionMenu @JvmOverloads constructor(
             LinearLayout.LayoutParams.MATCH_PARENT, context.dpi(13f)
         ))
 
-        addRow("导出 JPG / HDR", R.drawable.ic_export_line) { onExport?.invoke() }
+        addRow("导出 JPG / HDR", R.drawable.ic_export_sf) { onExport?.invoke() }
 
         addView(card, LayoutParams(context.dialogWidth(compact = true), LayoutParams.WRAP_CONTENT))
     }
 
     private fun addRow(text: String, iconRes: Int = 0, onClick: () -> Unit) {
-        // 四个 SF 符号统一 26dp 光学框：分享铺满框；复制 / 移动 / 导出 24/1.6 外接盒更大，内收 3dp
-        // 可见图形都落在约 14dp，粗细与视觉大小一致
+        // 四个官方 SF Symbols（square.and.arrow.up / document.on.document / arrow.forward.folder / arrow.up.document）
+        // 统一 26dp 光学框，四周内收 4dp，可见图形最大边约 18dp；宽高比按各自符号原样保留
         val iconBox = context.dpi(26f)
         val gap = context.dpi(10f)
         val row = LinearLayout(context).apply {
@@ -101,13 +101,7 @@ class ShareActionMenu @JvmOverloads constructor(
             )
         }
         if (iconRes != 0) {
-            val insetDp = when (iconRes) {
-                R.drawable.ic_copy_line,
-                R.drawable.ic_move_line,
-                R.drawable.ic_export_line -> 3f
-                else -> 0f
-            }
-            val inset = context.dpi(insetDp)
+            val inset = context.dpi(4f)
             val ic = ImageView(context).apply {
                 setImageResource(iconRes)
                 scaleType = ImageView.ScaleType.FIT_CENTER
