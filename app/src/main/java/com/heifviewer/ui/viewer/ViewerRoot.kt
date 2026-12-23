@@ -153,6 +153,8 @@ class ViewerRoot @JvmOverloads constructor(
     var overlay4: View? = null
     /** 第五个同类型的层（导出/复制/移动进度层）：开着时本层不接手势，取消按钮才能点到 */
     var overlay5: View? = null
+    /** 第六个同类型的层（分享钮展开的四功能菜单）：开着时本层不接手势 */
+    var overlay6: View? = null
 
     /**
      * 顶部"让给系统"的条带高度（px）：状态栏那一条里落下的手指，本层一律不听。
@@ -346,6 +348,7 @@ class ViewerRoot @JvmOverloads constructor(
         overlay3?.let { if (it.visibility == View.VISIBLE) return false }
         overlay4?.let { if (it.visibility == View.VISIBLE) return false }
         overlay5?.let { if (it.visibility == View.VISIBLE) return false }
+        overlay6?.let { if (it.visibility == View.VISIBLE) return false }
         // 实况锁定期间：整条流本层独占，谁也不发（含第二根手指）
         if (liveLock) return true
         // 起手在系统手势保留区（状态栏 / 导航条）：这一串不收，交给系统

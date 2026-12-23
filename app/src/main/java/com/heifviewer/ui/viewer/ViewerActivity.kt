@@ -182,6 +182,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
     private lateinit var moveSheet: com.heifviewer.ui.MoveSheet
     /** 底部唯一入口的「分享与整理」面板：复制/移动 + 精选集文件夹 + 其他文件夹 + 分享 */
     private lateinit var shareSheet: com.heifviewer.ui.ShareSheet
+    private lateinit var shareMenu: com.heifviewer.ui.ShareActionMenu
     /** 导出 / 复制 / 移动的统一进度弹窗 */
     private lateinit var taskProgress: com.heifviewer.ui.TaskProgress
     @Volatile private var cancelRequested = false
@@ -1260,6 +1261,10 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
             return
         }
         // 弹窗开着时返回键只关弹窗：用户刚看到"删除这张照片？"，按返回是想反悔，不是想退出查看器
+        if (::shareMenu.isInitialized && shareMenu.isOpen()) {
+            shareMenu.dismiss()
+            return
+        }
         if (::shareSheet.isInitialized && shareSheet.isOpen()) {
             shareSheet.handleBack()
             return
@@ -1627,8 +1632,6 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         shareSheet.onCopy = { target -> transferFromViewer(target, copy = true) }
         shareSheet.onMove = { target -> transferFromViewer(target, copy = false) }
         shareSheet.onExport = { target -> exportFromViewer(target) }
-        shareSheet.onShare = { shareCurrent() }
-        shareSheet.onOtherFolders = { openMoveSheet() }
         shareSheet.onClosed = { if (!isFinishing && !isDestroyed) showChrome() }
         root.addView(
             shareSheet,
@@ -1638,6 +1641,19 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         )
         root.overlay3 = shareSheet
         shareSheet.setBottomInset(insetBottomPx)
+
+        shareMenu = com.heifviewer.ui.ShareActionMenu(this)
+        shareMenu.onShare = { shareCurrent() }
+        shareMenu.onCopy = { openFolderPicker(com.heifviewer.ui.ShareSheet.Mode.COPY) }
+        shareMenu.onMove = { openFolderPicker(com.heifviewer.ui.ShareSheet.Mode.MOVE) }
+        shareMenu.onExport = { openFolderPicker(com.heifviewer.ui.ShareSheet.Mode.EXPORT) }
+        root.addView(
+            shareMenu,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        root.overlay6 = shareMenu
 
         taskProgress = com.heifviewer.ui.TaskProgress(this)
         root.addView(
@@ -3920,20 +3936,27 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
     }
 
     /**
-     * 底栏唯一入口：弹出「分享与整理」面板。
-     * 照片和视频共用完整面板：复制 / 移动到精选集文件夹或其他文件夹 + 分享到其他应用。
+     * 底栏左下角分享钮：先展开四功能菜单（分享 / 复制 / 移动 / 导出 JPG / HDR），
+     * 选了具体动作再进入系统分享或文件夹选择弹窗。
      */
     private fun openShareSheet() {
         if (index !in uris.indices) return
-        if (!::shareSheet.isInitialized) return
+        if (!::shareMenu.isInitialized) return
         if (liveTapped) stopLiveTap()
         root.dropLiveLock()
+        root.bringChildToFront(shareMenu)
+        shareMenu.show(share)
+    }
+
+    /** 复制 / 移动 / 导出：弹出目标文件夹选择弹窗（相簿 + 其他文件夹逐级进入） */
+    private fun openFolderPicker(mode: com.heifviewer.ui.ShareSheet.Mode) {
+        if (index !in uris.indices) return
+        if (!::shareSheet.isInitialized) return
         val photoPath: String = uris.getOrNull(index)?.path ?: return
-        val dir: File? = File(photoPath).parentFile
         shareSheet.prepare(
-            sourceDir = dir,
+            sourceDir = File(photoPath).parentFile,
             imported = PhotoLibrary.collectionFolders(this),
-            organize = true
+            mode = mode
         )
         hideChrome(now = true)
         root.bringChildToFront(shareSheet)

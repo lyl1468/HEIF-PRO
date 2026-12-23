@@ -103,6 +103,7 @@ class GalleryActivity : Activity() {
     private lateinit var toolFav: android.widget.ImageButton
     /** 查看器同款「分享与整理」面板：图库多选共用（复制 / 移动 / 分享 / 其他文件夹） */
     private lateinit var shareSheet: ShareSheet
+    private lateinit var shareMenu: ShareActionMenu
     /** 「移动到 / 复制到」的目标选择卡 */
     private lateinit var moveSheet: MoveSheet
     /** 长按文件夹卡弹出的浮窗：重命名 / 删除文件夹 */
@@ -405,18 +406,29 @@ class GalleryActivity : Activity() {
             )
         )
 
-        // 查看器同款「分享与整理」面板：多选后走这一个入口，不再单独留一颗加号按钮
+        // 查看器同款「复制 / 移动 / 导出」目标文件夹选择弹窗：多选后走这一个入口
         shareSheet = ShareSheet(this)
         shareSheet.onCopy = { target -> performTransfer(target, copy = true) }
         shareSheet.onMove = { target -> performTransfer(target, copy = false) }
         shareSheet.onExport = { target -> exportPicked(target) }
-        shareSheet.onShare = { sharePicked() }
-        shareSheet.onOtherFolders = { openOtherFoldersFromShare() }
         shareSheet.onClosed = { if (selecting && !transferring && !isFinishing && !isDestroyed) {
             if (::moveSheet.isInitialized && moveSheet.isOpen()) Unit else showToolsForSheet(false)
         } }
         findViewById<ViewGroup>(R.id.root).addView(
             shareSheet,
+            android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        // 左下角分享钮展开的四功能菜单（分享 / 复制 / 移动 / 导出 JPG / HDR）
+        shareMenu = ShareActionMenu(this)
+        shareMenu.onShare = { sharePicked() }
+        shareMenu.onCopy = { openShareSheet(ShareSheet.Mode.COPY) }
+        shareMenu.onMove = { openShareSheet(ShareSheet.Mode.MOVE) }
+        shareMenu.onExport = { openShareSheet(ShareSheet.Mode.EXPORT) }
+        findViewById<ViewGroup>(R.id.root).addView(
+            shareMenu,
             android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             )
@@ -2242,11 +2254,14 @@ class GalleryActivity : Activity() {
      * 有的接收方只认 clipData。
      */
     private fun onToolShare() {
-        openShareSheet()
+        if (pickedPhotos().isEmpty()) return
+        val root = findViewById<ViewGroup>(R.id.root)
+        root.bringChildToFront(shareMenu)
+        shareMenu.show(toolShare)
     }
 
-    /** 多选底栏分享入口：打开与查看器同一张「分享与整理」面板（批量整理 + 系统分享） */
-    private fun openShareSheet() {
+    /** 四功能菜单选了复制 / 移动 / 导出：打开目标文件夹选择弹窗 */
+    private fun openShareSheet(mode: ShareSheet.Mode) {
         val picks = pickedPhotos()
         if (picks.isEmpty()) return
         transferItems = picks.distinctBy { it.uri.toString() }
@@ -2254,28 +2269,12 @@ class GalleryActivity : Activity() {
         shareSheet.prepare(
             sourceDirs = dirs,
             imported = PhotoLibrary.collectionFolders(this),
-            organize = true
+            mode = mode
         )
         showToolsForSheet(true)
         val root = findViewById<ViewGroup>(R.id.root)
         root.bringChildToFront(shareSheet)
         shareSheet.open()
-    }
-
-    /** 分享面板里点「其他文件夹…」：直接落到所有文件根层，选完用底部复制/移动按钮执行批量搬移 */
-    private fun openOtherFoldersFromShare() {
-        val items = transferItems.ifEmpty { pickedPhotos().distinctBy { it.uri.toString() } }
-        if (items.isEmpty()) return
-        transferItems = items
-        val dirs = items.mapNotNull { p -> p.uri.path?.let { File(it).parentFile?.absolutePath } }.toSet()
-        moveSheet.prepare(
-            sourceDirs = dirs,
-            imported = PhotoLibrary.collectionFolders(this)
-        )
-        moveSheet.startAtRoot = true
-        val root = findViewById<ViewGroup>(R.id.root)
-        root.bringChildToFront(moveSheet)
-        moveSheet.open()
     }
 
     /** 弹窗盖住底栏时把多选工具栏淡掉，收起后再亮回来 */
@@ -2860,6 +2859,10 @@ class GalleryActivity : Activity() {
     @Deprecated("面板开着的时候，返回键先收面板；多选态先退多选")
     override fun onBackPressed() {
         if (::taskProgress.isInitialized && taskProgress.isActive()) return
+        if (::shareMenu.isInitialized && shareMenu.isOpen()) {
+            shareMenu.dismiss()
+            return
+        }
         if (::shareSheet.isInitialized && shareSheet.isOpen()) {
             shareSheet.handleBack()
             return

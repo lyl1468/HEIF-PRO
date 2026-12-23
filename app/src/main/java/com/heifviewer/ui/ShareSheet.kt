@@ -28,11 +28,11 @@ import com.heifviewer.R
 import java.io.File
 
 /**
- * 「分享与整理」—— 一个小型文件管理器。
+ * 复制 / 移动 / 导出前的「选择目标文件夹」弹窗。
  *
- * 顶层：精选集文件夹 + 「其他文件夹…」；点文件夹进入目录，顶部面包屑可跳回任意上级，
- * 右上角「新建」只在进入目录后可用；底部上排是复制 / 导出，下排是移动，按钮皮肤与删除弹窗一致：玻璃胶囊、移动蓝字强调，导出当前目录即目标。
- * 所有按钮统一从 [ButtonKind] 取尺寸与按压档，沿用 [Press] 的 Q 弹手感。
+ * 顶层：相簿文件夹；点文件夹逐级进入目录，顶部面包屑可跳回任意上级，右上角「新建」只在进入目录后可用。
+ * 列表下方固定悬浮「其他文件夹」入口（不随列表滚动），点它进入所有文件的目录树逐级挑选。
+ * 底部只留两颗玻璃胶囊：「取消」+ 随 [Mode] 变化的主按钮（复制到此处 / 移动到此处 / 导出到这里）。
  */
 class ShareSheet @JvmOverloads constructor(
     context: Context,
@@ -44,18 +44,21 @@ class ShareSheet @JvmOverloads constructor(
         private const val ROW_H = 50f
     }
 
+    enum class Mode(val title: String, val action: String) {
+        COPY("复制到", "复制到此处"),
+        MOVE("移动到", "移动到此处"),
+        EXPORT("导出到", "导出到这里")
+    }
+
     var onCopy: ((File) -> Unit)? = null
     var onMove: ((File) -> Unit)? = null
     var onExport: ((File) -> Unit)? = null
-    var onShare: (() -> Unit)? = null
-    /** 兼容旧调用：新交互里「其他文件夹…」在面板内部进入根目录，不再回调外部的目录树 */
-    var onOtherFolders: (() -> Unit)? = null
     var onClosed: (() -> Unit)? = null
 
     private var fired = false
     private var sourceDirKeys: Set<String> = emptySet()
     private var collection: List<Pair<String, File>> = emptyList()
-    private var showOrganize = true
+    private var mode = Mode.COPY
 
     /** null = 顶层（精选集文件夹列表）；否则是一个真实目录 */
     private var cur: File? = null
@@ -77,13 +80,17 @@ class ShareSheet @JvmOverloads constructor(
     private val scroll = BouncyScrollView(context)
     private val rows = LinearLayout(context)
 
-    private val shareDivider = View(context)
-    private val shareRow = LinearLayout(context)
+    /** 始终钉在底部按钮上方的「其他文件夹」入口，不随列表滚动 */
+    private val otherBlock = LinearLayout(context)
+    private val otherDivider = View(context)
+    private val otherRow = LinearLayout(context)
+    private val otherIcon = ImageView(context)
+    private val otherLabel = TextView(context)
+    private val otherChev = ImageView(context)
 
     private val foot = LinearLayout(context)
-    private val copyBtn = DialogButton(context)
-    private val moveBtn = DialogButton(context)
-    private val exportBtn = DialogButton(context)
+    private val cancelBtn = DialogButton(context)
+    private val primaryBtn = DialogButton(context)
 
     /** 新建文件夹的小卡，和 MoveSheet 同一套做法 */
     private val newDim = View(context)
@@ -211,75 +218,30 @@ class ShareSheet @JvmOverloads constructor(
             LinearLayout.LayoutParams(-1, 0).apply { weight = 1f }
         )
 
-        // ---- 分享到其他应用（保持原独立行）
-        shareDivider.setBackgroundColor(Theme.palette.hairline)
-        card.addView(shareDivider, LinearLayout.LayoutParams(-1, 1))
-        shareRow.orientation = LinearLayout.HORIZONTAL
-        shareRow.gravity = Gravity.CENTER_VERTICAL
-        shareRow.setPadding(context.dpi(18f), 0, context.dpi(16f), 0)
-        shareRow.isClickable = true
-        shareRow.background = rowSkin()
-        shareRow.setOnClickListener { shareOut() }
-        val shareIcon = ImageView(context).apply {
-            setImageResource(R.drawable.ic_share_light)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setColorFilter(Theme.palette.icon, PorterDuff.Mode.SRC_IN)
-        }
-        val shareLabel = TextView(context).apply {
-            text = "分享到其他应用"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-            setTextColor(Theme.palette.text)
-            includeFontPadding = false
-            maxLines = 1
-        }
-        val shareChev = ImageView(context).apply {
-            setImageResource(R.drawable.ic_chevron_left)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setColorFilter(Theme.palette.textFaint, PorterDuff.Mode.SRC_IN)
-            rotation = 180f
-        }
-        shareRow.addView(shareIcon, LinearLayout.LayoutParams(context.dpi(20f), context.dpi(20f)))
-        shareRow.addView(
-            shareLabel,
-            LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = context.dpi(13f) }
-        )
-        shareRow.addView(shareChev, LinearLayout.LayoutParams(context.dpi(13f), context.dpi(13f)))
-        card.addView(shareRow, LinearLayout.LayoutParams(-1, context.dpi(ROW_H)))
+        // ---- 其他文件夹：固定悬浮在底部按钮上方的小条，不随上面的列表滚动
+        otherBlock.orientation = LinearLayout.VERTICAL
+        buildOtherBlock()
+        card.addView(otherBlock, LinearLayout.LayoutParams(-1, context.dpi(51f)))
 
-        // ---- 底部：上排「复制 / 导出 JPG / HDR」，下排「移动」通栏；样式与删除弹窗一致（玻璃胶囊），移动用蓝字强调
-        foot.orientation = LinearLayout.VERTICAL
-        foot.setPadding(context.dpi(14f), context.dpi(4f), context.dpi(14f), context.dpi(16f))
+        // ---- 底部两颗：取消 + 随操作变化的主按钮（统一 50dp 玻璃胶囊，主按钮蓝字强调）
+        foot.orientation = LinearLayout.HORIZONTAL
+        foot.gravity = Gravity.CENTER_VERTICAL
+        foot.setPadding(context.dpi(14f), context.dpi(12f), context.dpi(14f), context.dpi(14f))
         foot.clipChildren = false
         foot.clipToPadding = false
-        val actionRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            // 按钮放大到 1.05 的余量由 foot 的 14dp 内边距和 8dp 中缝兜住
-            clipChildren = false
-            clipToPadding = false
-        }
-        listOf(copyBtn to "复制", moveBtn to "移动", exportBtn to "导出 JPG / HDR").forEach { (b, label) ->
-            b.text = label
-        }
-        moveBtn.variant = DialogButton.Variant.PRIMARY
-        copyBtn.variant = DialogButton.Variant.SECONDARY
-        exportBtn.variant = DialogButton.Variant.SECONDARY
-        copyBtn.setOnClickListener { fire(Action.COPY) }
-        moveBtn.setOnClickListener { fire(Action.MOVE) }
-        exportBtn.setOnClickListener { fire(Action.EXPORT) }
-        // 高度由 DialogButton 自己锁死 50dp，这里只决定宽度；不要再传高度
-        actionRow.addView(
-            copyBtn,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = context.dpi(4f) }
-        )
-        actionRow.addView(
-            exportBtn,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = context.dpi(4f) }
-        )
-        foot.addView(actionRow, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        cancelBtn.text = "取消"
+        cancelBtn.variant = DialogButton.Variant.GLASS
+        cancelBtn.setOnClickListener { if (!fired) dismiss() }
+        primaryBtn.variant = DialogButton.Variant.GLASS
+        primaryBtn.setOnClickListener { fire(mode) }
+        // 高度由 DialogButton 自己锁死 50dp，这里只决定宽度；左取消、右主操作
         foot.addView(
-            moveBtn,
-            LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = context.dpi(10f) }
+            cancelBtn,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = context.dpi(8f) }
+        )
+        foot.addView(
+            primaryBtn,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = context.dpi(8f) }
         )
         card.addView(foot, LinearLayout.LayoutParams(-1, -2))
 
@@ -312,14 +274,14 @@ class ShareSheet @JvmOverloads constructor(
 
     // ---------------------------------------------------------------- 打开 / 收起
 
-    fun prepare(sourceDir: File?, imported: List<Pair<String, File>>, organize: Boolean) {
-        prepare(setOfNotNull(sourceDir), imported, organize)
+    fun prepare(sourceDir: File?, imported: List<Pair<String, File>>, mode: Mode) {
+        prepare(setOfNotNull(sourceDir), imported, mode)
     }
 
-    fun prepare(sourceDirs: Set<File>, imported: List<Pair<String, File>>, organize: Boolean) {
+    fun prepare(sourceDirs: Set<File>, imported: List<Pair<String, File>>, mode: Mode) {
         sourceDirKeys = sourceDirs.mapTo(HashSet()) { canon(it) }
         collection = imported
-        showOrganize = organize
+        this.mode = mode
     }
 
     fun isOpen() = visibility == VISIBLE
@@ -344,7 +306,6 @@ class ShareSheet @JvmOverloads constructor(
         cur = null
         fired = false
         paintSkin()
-        applyOrganize()
         rebuildRows()
         scroll.scrollTo(0, 0)
         card.attachBackdrop(parent as? ViewGroup, exclude = this)
@@ -411,26 +372,24 @@ class ShareSheet @JvmOverloads constructor(
         scrim.setBackgroundColor(Color.argb(p.scrim, 0, 0, 0))
         title.setTextColor(p.textBright)
 
-        shareDivider.setBackgroundColor(p.hairline)
-        shareRow.background = rowSkin()
-        (shareRow.getChildAt(0) as? ImageView)?.setColorFilter(p.icon, PorterDuff.Mode.SRC_IN)
-        (shareRow.getChildAt(1) as? TextView)?.setTextColor(p.text)
-        (shareRow.getChildAt(2) as? ImageView)?.setColorFilter(p.textFaint, PorterDuff.Mode.SRC_IN)
+        otherDivider.setBackgroundColor(p.hairline)
+        otherRow.background = rowSkin()
+        otherIcon.setColorFilter(p.accent, PorterDuff.Mode.SRC_IN)
+        otherLabel.setTextColor(p.text)
+        otherChev.setColorFilter(p.textFaint, PorterDuff.Mode.SRC_IN)
 
         crumbFade.background = GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,
             intArrayOf(p.tintTop, Color.TRANSPARENT)
         )
-        paintButton(copyBtn)
-        paintButton(moveBtn)
-        paintButton(exportBtn)
+        paintButton(cancelBtn)
+        paintButton(primaryBtn)
     }
 
     private fun paintButton(b: DialogButton) {
         val p = Theme.palette
-        // 和删除确认弹窗保持同一套操作按钮皮肤：玻璃胶囊 + 文字着色；
-        // 移动仍是主操作，用蓝色文字强调，复制 / 导出用主字色
-        b.textTint = if (b === moveBtn) p.accent else p.textBright
+        // 与删除确认弹窗同一套操作按钮皮肤：玻璃胶囊；主操作用蓝字强调，取消用主字色
+        b.textTint = if (b === primaryBtn) p.accent else p.textBright
         b.variant = DialogButton.Variant.GLASS
         b.alpha = if (b.isEnabled) 1f else 0.35f
         b.applySkin()
@@ -446,27 +405,6 @@ class ShareSheet @JvmOverloads constructor(
             setColor(p.cell)
         }
         newBtn.setTextColor(if (on) p.accent else p.textFaint)
-    }
-
-    private fun applyOrganize() {
-        val show = showOrganize
-        listBox.visibility = if (show) VISIBLE else GONE
-        foot.visibility = if (show) VISIBLE else GONE
-        shareDivider.visibility = if (show) VISIBLE else GONE
-        if (!show) crumbBox.visibility = GONE
-        newBtn.visibility = if (show) VISIBLE else GONE
-        val lp = card.layoutParams as? LayoutParams
-        if (lp != null) {
-            val wantH = if (show) {
-                (resources.displayMetrics.heightPixels * SHEET_HEIGHT_RATIO).toInt()
-            } else {
-                LayoutParams.WRAP_CONTENT
-            }
-            if (lp.height != wantH) {
-                lp.height = wantH
-                card.layoutParams = lp
-            }
-        }
     }
 
     private fun rowSkin(selected: Boolean = false): StateListDrawable {
@@ -510,17 +448,6 @@ class ShareSheet @JvmOverloads constructor(
                 }
                 rows.addView(hint, LinearLayout.LayoutParams(-1, context.dpi(56f)))
             }
-            val line = View(context).apply { setBackgroundColor(p.hairline) }
-            rows.addView(
-                line,
-                LinearLayout.LayoutParams(-1, 1).apply {
-                    leftMargin = context.dpi(18f)
-                    rightMargin = context.dpi(18f)
-                    topMargin = context.dpi(4f)
-                    bottomMargin = context.dpi(4f)
-                }
-            )
-            rows.addView(makeOtherRow(), LinearLayout.LayoutParams(-1, context.dpi(ROW_H)))
         } else {
             val subs = inside.listFiles()
                 ?.filter { it.isDirectory && !it.name.startsWith(".") }
@@ -592,41 +519,40 @@ class ShareSheet @JvmOverloads constructor(
         return row
     }
 
-    private fun makeOtherRow(): LinearLayout {
-        val p = Theme.palette
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(context.dpi(18f), 0, context.dpi(16f), 0)
-            isClickable = true
-            background = rowSkin()
-            setOnClickListener { if (!fired) go(storageRoot) }
-        }
-        val ic = ImageView(context).apply {
-            setImageResource(R.drawable.ic_folder_sf)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setColorFilter(p.accent, PorterDuff.Mode.SRC_IN)
-        }
-        val label = TextView(context).apply {
-            text = "其他文件夹…"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-            setTextColor(p.text)
-            includeFontPadding = false
-            maxLines = 1
-        }
-        val chev = ImageView(context).apply {
-            setImageResource(R.drawable.ic_chevron_left)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setColorFilter(p.textFaint, PorterDuff.Mode.SRC_IN)
-            rotation = 180f
-        }
-        row.addView(ic, LinearLayout.LayoutParams(context.dpi(22f), context.dpi(22f)))
-        row.addView(
-            label,
+    private fun buildOtherBlock() {
+        otherDivider.setBackgroundColor(Theme.palette.hairline)
+        otherBlock.addView(
+            otherDivider,
+            LinearLayout.LayoutParams(-1, 1).apply {
+                leftMargin = context.dpi(18f)
+                rightMargin = context.dpi(18f)
+            }
+        )
+        otherRow.orientation = LinearLayout.HORIZONTAL
+        otherRow.gravity = Gravity.CENTER_VERTICAL
+        otherRow.setPadding(context.dpi(18f), 0, context.dpi(16f), 0)
+        otherRow.isClickable = true
+        otherRow.background = rowSkin()
+        otherRow.setOnClickListener { if (!fired) go(storageRoot) }
+        otherIcon.setImageResource(R.drawable.ic_folder_sf)
+        otherIcon.scaleType = ImageView.ScaleType.FIT_CENTER
+        otherIcon.setColorFilter(Theme.palette.accent, PorterDuff.Mode.SRC_IN)
+        otherLabel.text = "其他文件夹"
+        otherLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+        otherLabel.setTextColor(Theme.palette.text)
+        otherLabel.includeFontPadding = false
+        otherLabel.maxLines = 1
+        otherChev.setImageResource(R.drawable.ic_chevron_left)
+        otherChev.scaleType = ImageView.ScaleType.FIT_CENTER
+        otherChev.setColorFilter(Theme.palette.textFaint, PorterDuff.Mode.SRC_IN)
+        otherChev.rotation = 180f
+        otherRow.addView(otherIcon, LinearLayout.LayoutParams(context.dpi(22f), context.dpi(22f)))
+        otherRow.addView(
+            otherLabel,
             LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = context.dpi(13f) }
         )
-        row.addView(chev, LinearLayout.LayoutParams(context.dpi(13f), context.dpi(13f)))
-        return row
+        otherRow.addView(otherChev, LinearLayout.LayoutParams(context.dpi(13f), context.dpi(13f)))
+        otherBlock.addView(otherRow, LinearLayout.LayoutParams(-1, context.dpi(ROW_H)))
     }
 
     private fun countMedia(dir: File): Int {
@@ -644,7 +570,7 @@ class ShareSheet @JvmOverloads constructor(
         val inside = cur
         val atTop = inside == null
         title.text = when {
-            atTop -> "分享与整理"
+            atTop -> mode.title
             inside!!.absolutePath == storageRoot.absolutePath -> "所有文件"
             else -> inside.name
         }
@@ -760,48 +686,36 @@ class ShareSheet @JvmOverloads constructor(
 
     // ---------------------------------------------------------------- 动作
 
-    private enum class Action { COPY, MOVE, EXPORT }
-
     private fun syncButtons() {
         val here = cur
         val hereKey = here?.let { canon(it) }
         val inside = here != null
-        copyBtn.isEnabled = inside
-        moveBtn.isEnabled = inside && (sourceDirKeys.isEmpty() || sourceDirKeys.any { it != hereKey })
-        exportBtn.isEnabled = inside
-        paintButton(copyBtn)
-        paintButton(moveBtn)
-        paintButton(exportBtn)
+        primaryBtn.text = mode.action
+        primaryBtn.isEnabled = when (mode) {
+            Mode.COPY -> inside
+            Mode.EXPORT -> inside
+            Mode.MOVE -> inside && (sourceDirKeys.isEmpty() || sourceDirKeys.any { it != hereKey })
+        }
+        cancelBtn.isEnabled = true
+        paintButton(cancelBtn)
+        paintButton(primaryBtn)
     }
 
-    private fun fire(action: Action) {
+    private fun fire(action: Mode) {
         if (fired) return
         val target = cur ?: return
-        when (action) {
-            Action.COPY -> if (!copyBtn.isEnabled) return
-            Action.MOVE -> if (!moveBtn.isEnabled) return
-            Action.EXPORT -> if (!exportBtn.isEnabled) return
-        }
+        if (!primaryBtn.isEnabled) return
         fired = true
-        copyBtn.isEnabled = false
-        moveBtn.isEnabled = false
-        exportBtn.isEnabled = false
-        paintButton(copyBtn)
-        paintButton(moveBtn)
-        paintButton(exportBtn)
+        cancelBtn.isEnabled = false
+        primaryBtn.isEnabled = false
+        paintButton(cancelBtn)
+        paintButton(primaryBtn)
         closeQuietly()
         when (action) {
-            Action.COPY -> onCopy?.invoke(target)
-            Action.MOVE -> onMove?.invoke(target)
-            Action.EXPORT -> onExport?.invoke(target)
+            Mode.COPY -> onCopy?.invoke(target)
+            Mode.MOVE -> onMove?.invoke(target)
+            Mode.EXPORT -> onExport?.invoke(target)
         }
-    }
-
-    private fun shareOut() {
-        if (fired) return
-        fired = true
-        closeQuietly()
-        onShare?.invoke()
     }
 
     // ---------------------------------------------------------------- 新建文件夹
