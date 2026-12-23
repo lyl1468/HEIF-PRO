@@ -519,7 +519,7 @@ class DetailSheet @JvmOverloads constructor(
             runCatching { cm.setPrimaryClip(ClipData.newPlainText(label, value)) }
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             // 所有系统都给明确提示：部分 ROM 的剪贴板浮层会被关掉，只震动会让人以为没复制成功
-            Toast.makeText(context, "已复制$label", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
             return true
         }
         return false

@@ -813,7 +813,6 @@ class GalleryActivity : Activity() {
         if (canon != null && hidden.contains(canon)) {
             unhidePath(canon)
             importRefresh()
-            Toast.makeText(this, "已恢复", Toast.LENGTH_SHORT).show()
             return
         }
         // 已经在扫的目录里（它自己或某一层上级登记过）：照片早就扫进来了，不再加一遍
@@ -2471,10 +2470,11 @@ class GalleryActivity : Activity() {
                 val verb = if (copy) "复制" else "移动"
                 val msg = when {
                     cancelled && done > 0 -> "已取消，已$verb $done 项"
-                    cancelled -> "已取消$verb"
-                    else -> resultText(copy, done, failed)
+                    cancelled -> null
+                    failed > 0 -> resultText(copy, done, failed)
+                    else -> null
                 }
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                msg?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
                 tree?.let { silentReload(it) }
             }
         }.start()
@@ -2538,12 +2538,12 @@ class GalleryActivity : Activity() {
                 exitSelection()
                 val msg = when {
                     cancelled && done > 0 -> "已取消，已导出 $done 张"
-                    cancelled -> "已取消导出"
-                    failed == 0 -> "已导出 $done 张到“${target.name}”"
-                    done > 0 -> "已导出 $done 张，$failed 张失败"
-                    else -> "导出失败：目标文件夹没有写入权限"
+                    cancelled -> null
+                    failed > 0 && done > 0 -> "已导出 $done 张，$failed 张失败"
+                    failed > 0 -> "导出失败：目标文件夹没有写入权限"
+                    else -> null
                 }
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                msg?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
                 tree?.let { silentReload(it) }
             }
         }.start()
@@ -2551,10 +2551,10 @@ class GalleryActivity : Activity() {
 
     private fun resultText(copy: Boolean, done: Int, failed: Int): String {
         val verb = if (copy) "复制" else "移动"
-        return when {
-            done > 0 && failed == 0 -> "已$verb $done 项"
-            done > 0 -> "已$verb $done 项，$failed 项未$verb"
-            else -> "无法$verb：文件可能正被其他 App 使用，或没有写入权限"
+        return if (done > 0) {
+            "已$verb $done 项，$failed 项未$verb"
+        } else {
+            "无法$verb：文件可能正被其他 App 使用，或没有写入权限"
         }
     }
 
@@ -2581,11 +2581,11 @@ class GalleryActivity : Activity() {
         list.forEach { if (Trash.restore(it)) ok++ }
         val fail = list.size - ok
         val msg = when {
-            ok > 0 && fail == 0 -> "已恢复 $ok 张"
+            ok > 0 && fail == 0 -> null
             ok > 0 -> "已恢复 $ok 张，$fail 张未恢复（原位置已有同名文件）"
             else -> "无法恢复：原文件夹不存在或已有同名文件"
         }
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        msg?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
         exitSelection()
         applyCurrent(keepScroll = true)
         if (ok > 0) tree?.let { silentReload(it) }
@@ -2621,10 +2621,8 @@ class GalleryActivity : Activity() {
         val idx = grid.selectedIndices()
         val list = idx.mapNotNull { trashEntries.getOrNull(it) }
         if (list.isEmpty()) return
-        val n = list.size
         Trash.purge(list)
         sheet.closeQuietly()
-        Toast.makeText(this, "已永久删除 $n 张", Toast.LENGTH_SHORT).show()
         exitSelection()
         applyCurrent(keepScroll = true)
     }
@@ -2650,11 +2648,11 @@ class GalleryActivity : Activity() {
         }
         failed = items.size - moved
         val msg = when {
-            moved > 0 && failed == 0 -> "已将 $moved 张移至“最近删除”"
+            moved > 0 && failed == 0 -> null
             moved > 0 -> "已移动 $moved 张，$failed 张未移动"
             else -> "未移动：文件可能正被其他 App 使用"
         }
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        msg?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
         val gone = items.map { it.uri.toString() }.toSet()
         exitSelection()
         raw = raw.filterNot { it.uri.toString() in gone }
@@ -2671,11 +2669,6 @@ class GalleryActivity : Activity() {
         if (items.isEmpty()) return
         val allFav = items.all { Favorites.isFav(it.uri.toString()) }
         Favorites.setFavs(items.map { it.uri.toString() }, !allFav)
-        Toast.makeText(
-            this,
-            if (allFav) "已取消收藏 ${items.size} 张" else "已收藏 ${items.size} 张",
-            Toast.LENGTH_SHORT
-        ).show()
         exitSelection()
     }
 

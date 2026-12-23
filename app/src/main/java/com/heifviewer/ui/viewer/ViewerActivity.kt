@@ -1564,11 +1564,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
             .onFailure { Toast.makeText(this, "没有可用的分享方式", Toast.LENGTH_SHORT).show() }
     }
 
-    /** 这颗按钮先只画不接：点一下说清楚，免得用户以为是坏的 */
-    private fun pendingToast(what: String) {
-        Toast.makeText(this, what + "：下一步接", Toast.LENGTH_SHORT).show()
-    }
-
+    
     // ------------------------------------------------------------------ 删除
 
     /**
@@ -2079,8 +2075,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
     private fun saveSdrCopy(uri: Uri, relay: Boolean = false, onSaved: ((File?) -> Unit)? = null) {
         if (filterSaving) return
         filterSaving = true
-        if (!relay) Toast.makeText(this, "正在另存 SDR JPG…", Toast.LENGTH_SHORT).show()
-        val app = applicationContext
+                val app = applicationContext
         val srcFile = if (uri.scheme == "file" || uri.scheme == null) uri.path?.let { File(it) } else null
         val dir = saveDirFor(uri, relay)
         val srcName = srcFile?.name ?: "photo"
@@ -2131,8 +2126,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
                 filterSaving = false
                 if (isFinishing || isDestroyed) return@post
                 if (ok) {
-                    if (!relay) Toast.makeText(this, "已另存副本：${out.name}", Toast.LENGTH_LONG).show()
-                    onSaved?.invoke(out)
+                                        onSaved?.invoke(out)
                 } else {
                     Toast.makeText(this, "保存副本失败", Toast.LENGTH_SHORT).show()
                     onSaved?.invoke(null)
@@ -2156,8 +2150,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         }
         val preset = FujiLuts.presets.getOrNull(sel - 1) ?: return
         filterSaving = true
-        if (!relay) Toast.makeText(this, "正在另存副本…", Toast.LENGTH_SHORT).show()
-        val app = applicationContext
+                val app = applicationContext
         val uriStr = uri.toString()
         val srcFile = if (uri.scheme == "file" || uri.scheme == null) uri.path?.let { File(it) } else null
         val dir = saveDirFor(uri, relay)
@@ -2455,8 +2448,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
                 if (isFinishing || isDestroyed) return@post
                 if (ok) {
                     filterPrefs.edit().putInt("fuji_saved:$uriStr", sel).apply()
-                    if (!relay) Toast.makeText(this, "已另存副本：${out.name}", Toast.LENGTH_LONG).show()
-                    onSaved?.invoke(out)
+                                        onSaved?.invoke(out)
                 } else {
                     Toast.makeText(this, "保存副本失败", Toast.LENGTH_SHORT).show()
                     onSaved?.invoke(null)
@@ -3499,26 +3491,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         showChrome()
     }
 
-    private var relayHint: Runnable? = null
-
-    /** 接力编辑准备成片超过一小段时间仍没跳转时，给用户一个“正在跳转”的轻提示，避免无反馈 */
-    private fun scheduleRelayHint() {
-        cancelRelayHint()
-        val r = Runnable {
-            relayHint = null
-            if (!isFinishing && !isDestroyed) {
-                Toast.makeText(this, "正在跳转至系统图片编辑…", Toast.LENGTH_SHORT).show()
-            }
-        }
-        relayHint = r
-        main.postDelayed(r, 320L)
-    }
-
-    private fun cancelRelayHint() {
-        relayHint?.let { main.removeCallbacks(it) }
-        relayHint = null
-    }
-
+    
     /** 接力编辑的中间成片只落在应用缓存里，不写入相册，也不显示“另存副本” */
     private fun relayDir(): File {
         val d = File(cacheDir, "relay_edit")
@@ -3553,9 +3526,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         // 只有未保存退出（取消 / 返回放弃）才清空参数记忆。
         exitEdit()
         persistEditParams(uriStr, sel, inten, tone, crop)
-        if (relay) scheduleRelayHint()
         val onSaved: (java.io.File?) -> Unit = { out ->
-            if (relay) cancelRelayHint()
             if (out != null) {
                 if (relay) {
                     // 接力编辑：中间成片只用于交接给系统编辑页，最终由系统编辑页保存
@@ -3593,8 +3564,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
                              onSaved: ((File?) -> Unit)? = null) {
         if (editSaving) return
         editSaving = true
-        if (!relay) Toast.makeText(this, "正在导出副本…", Toast.LENGTH_SHORT).show()
-        val app = applicationContext
+                val app = applicationContext
         val srcFile = if (uri.scheme == "file" || uri.scheme == null) uri.path?.let { File(it) } else null
         val dir = saveDirFor(uri, relay)
         val srcName = srcFile?.name ?: "photo"
@@ -3709,8 +3679,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
                 editSaving = false
                 if (isFinishing || isDestroyed) return@post
                 if (ok) {
-                    if (!relay) Toast.makeText(this, "已另存副本：${out.name}", Toast.LENGTH_LONG).show()
-                    onSaved?.invoke(out)
+                                        onSaved?.invoke(out)
                 } else {
                     Toast.makeText(this, "保存副本失败", Toast.LENGTH_SHORT).show()
                     onSaved?.invoke(null)
@@ -3724,8 +3693,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
                              relay: Boolean = false, onSaved: (File?) -> Unit) {
         if (editSaving) return
         editSaving = true
-        if (!relay) Toast.makeText(this, "正在导出副本…", Toast.LENGTH_SHORT).show()
-        val app = applicationContext
+                val app = applicationContext
         val uriStr = uri.toString()
         val srcFile = if (uri.scheme == "file" || uri.scheme == null) uri.path?.let { File(it) } else null
         val dir = saveDirFor(uri, relay)
@@ -3864,8 +3832,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
                 editSaving = false
                 if (isFinishing || isDestroyed) return@post
                 if (ok) {
-                    if (!relay) Toast.makeText(this, "已另存副本：${out.name}", Toast.LENGTH_LONG).show()
-                    onSaved(out)
+                                        onSaved(out)
                 } else {
                     Toast.makeText(this, "保存副本失败", Toast.LENGTH_SHORT).show()
                     onSaved(null)
@@ -3918,9 +3885,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
             putStringArrayListExtra(EXTRA_NAMES, arrayListOf(out.name))
             putExtra(EXTRA_HDR, useHdr)
         }
-        runCatching { startActivity(next) }.onFailure {
-            Toast.makeText(applicationContext, "已保存：${out.name}", Toast.LENGTH_LONG).show()
-        }
+        runCatching { startActivity(next) }
     }
 
     /** 编辑层打开时把底栏 / 缩略条一并收掉，整个屏幕只剩照片 + 滤镜条；退出时原样恢复 */
@@ -4035,10 +4000,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
                     return@runOnUiThread
                 }
                 taskProgress.finish()
-                if (cancelled) {
-                    Toast.makeText(this, "已取消$verb", Toast.LENGTH_SHORT).show()
-                    return@runOnUiThread
-                }
+                if (cancelled) return@runOnUiThread
                 if (!ok) {
                     closeTransferSheets(quiet = false)
                     Toast.makeText(this, "无法$verb：目标文件夹没有写入权限", Toast.LENGTH_SHORT).show()
@@ -4050,11 +4012,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
                     Favorites.setFavs(listOf(to), true)
                 }
                 closeTransferSheets(quiet = true)
-                if (copy) {
-                    Toast.makeText(this, "已复制到“${target.name}”", Toast.LENGTH_SHORT).show()
-                } else {
-                    finishNow()
-                }
+                if (!copy) finishNow()
             }
         }.start()
     }
@@ -4090,12 +4048,11 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
                     return@runOnUiThread
                 }
                 taskProgress.finish()
-                val msg = when (r) {
-                    com.heifviewer.ui.MediaExport.CANCELLED -> "已取消导出"
-                    com.heifviewer.ui.MediaExport.OK -> "已导出到“${target.name}”"
-                    else -> "导出失败：目标文件夹没有写入权限"
+                if (r != com.heifviewer.ui.MediaExport.CANCELLED &&
+                    r != com.heifviewer.ui.MediaExport.OK
+                ) {
+                    Toast.makeText(this, "导出失败：目标文件夹没有写入权限", Toast.LENGTH_SHORT).show()
                 }
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             }
         }.start()
     }
@@ -4210,7 +4167,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         }
         Trash.purge(listOf(entry))
         closeDeleteSheet()
-        removeCurrentPhoto(toast = "已永久删除")
+        removeCurrentPhoto()
     }
 
     private fun confirmRestore() {
@@ -4221,7 +4178,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         }
         if (Trash.restore(entry)) {
             closeDeleteSheet()
-            removeCurrentPhoto(toast = "已恢复")
+            removeCurrentPhoto()
         } else {
             closeDeleteSheet()
             Toast.makeText(
@@ -4296,7 +4253,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
     }
 
     /** 删成之后：把这一张从名单里摘掉，落到相邻那张（删的是最后一张就往前退一张） */
-    private fun removeCurrentPhoto(toast: String? = "已移至“最近删除”") {
+    private fun removeCurrentPhoto() {
         val pos = index
         if (pos !in uris.indices) {
             closeDeleteSheet()
@@ -4309,8 +4266,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         addedSrc = addedSrc.without(pos)
         addedMemo.clear()
         closeDeleteSheet()
-        toast?.let { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() }
-        if (uris.isEmpty()) {
+                if (uris.isEmpty()) {
             finishNow()
             return
         }
@@ -4374,10 +4330,9 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
     /** 收藏 / 取消收藏第 [pos] 张：底部常驻爱心与三张卡上的爱心一起对齐 */
     private fun toggleFavAt(pos: Int) {
         if (pos !in uris.indices) return
-        val now = Favorites.toggle(uris[pos].toString())
+        Favorites.toggle(uris[pos].toString())
         updateHeart()
         refreshCardFavs()
-        if (now) android.widget.Toast.makeText(this, "已添加至收藏", Toast.LENGTH_SHORT).show()
     }
 
     /** 三张卡上的爱心按各自绑的照片重画（卡是复用的，绑定关系随时会变） */
