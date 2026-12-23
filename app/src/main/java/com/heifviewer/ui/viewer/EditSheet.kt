@@ -1201,6 +1201,7 @@ class EditSheet @JvmOverloads constructor(
     fun clearPreview() {
         recycleFiltered()
         previewView.invalidate()
+        previewView.scheduleDetailRefresh()
         bumpGlass()
     }
 
@@ -1251,6 +1252,7 @@ class EditSheet @JvmOverloads constructor(
         }
         refreshToneCompareFromPreview(filteredBmp, filterPreviewBmp)
         previewView.invalidate()
+        previewView.scheduleDetailRefresh()
         bumpGlass()
     }
 
@@ -1270,6 +1272,7 @@ class EditSheet @JvmOverloads constructor(
         }
         refreshToneCompareFromPreview(filteredBmp, filterPreviewBmp)
         previewView.invalidate()
+        previewView.scheduleDetailRefresh()
     }
 
     /** 跟手阶段只更新「裁切后滤镜」预览，不影响裁切页用的完整滤镜底图 */
@@ -1287,6 +1290,7 @@ class EditSheet @JvmOverloads constructor(
         }
         refreshToneCompareFromPreview(filteredBmp, filterPreviewBmp)
         previewView.invalidate()
+        previewView.scheduleDetailRefresh()
     }
 
     fun setBase(source: Bitmap) {
@@ -3536,18 +3540,18 @@ class EditSheet @JvmOverloads constructor(
             }
             // 放大状态下对比原图也走 1:1 原图补丁，避免长按查看时发虚
             resetDetail()
-            if (zoomScale > 1.25f) scheduleDetailRefresh()
+            if (needsDetailPatch()) scheduleDetailRefresh()
             invalidate()
         }
 
         fun onFilterSwitched() {
             resetDetail()
-            if (zoomScale > 1.25f) scheduleDetailRefresh()
+            if (needsDetailPatch()) scheduleDetailRefresh()
         }
 
         fun onToneChanged() {
             resetDetail()
-            if (zoomScale > 1.25f) scheduleDetailRefresh()
+            if (needsDetailPatch()) scheduleDetailRefresh()
         }
 
         /** 进入阴影 / 中间调 / 高光页时，短暂用对应颜色（蓝 / 红 / 黄）标出当前影调实际作用的像素区域 */
@@ -3701,12 +3705,46 @@ class EditSheet @JvmOverloads constructor(
             invalidate()
         }
 
+        /**
+         * 滤镜 / 影调页是否需要 1:1 原图补丁：看的是「当前预览像素被放大多少倍」，
+         * 而不是单看双指 zoomScale。裁剪框选得很小后，zoomScale 仍是 1，但低分辨率裁切预览
+         * 已经被铺满屏幕放大数倍，同样要请求原图补丁，否则裁剪后预览会发糊。
+         */
+        private fun needsDetailPatch(): Boolean {
+            if (!isOpen() || comparing) return false
+            if (tab != EditTab.FILTER && !tab.isToneAdjust) return false
+            if (srcW <= 0 || srcH <= 0) return false
+            val dest = filterPreviewArea()
+            if (dest.width() <= 1f || dest.height() <= 1f) return false
+            val o = CropMath.orientedSize(srcW, srcH, crop.quarter)
+            val outSz = CropMath.outputSize(crop, o[0], o[1])
+            val outW = outSz[0].toFloat()
+            val outH = outSz[1].toFloat()
+            if (outW <= 0f || outH <= 0f) return false
+            val cropped = filterPreviewBmp?.takeIf { !it.isRecycled }
+            if (cropped != null) {
+                // 裁切后的滤镜预览：屏幕像素 / 预览像素 = fit * zoomScale
+                val fit = filterFit(dest, cropped.width.toFloat(), cropped.height.toFloat())[0]
+                if (fit * zoomScale <= 1.12f) return false
+                // 预览本身已接近原图分辨率时没有更高细节可补
+                return cropped.width < outW * 0.98f || cropped.height < outH * 0.98f
+            }
+            // 无滤镜预览时按完整底图 + 裁切矩阵显示：同样按「底图像素被放大多少倍」判断
+            val bmp = displayBmp()?.takeIf { !it.isRecycled } ?: return false
+            val oBase = CropMath.orientedSize(bmp.width, bmp.height, crop.quarter)
+            // 底图已接近原图分辨率时没有更高细节可补
+            if (oBase[0] >= o[0] * 0.98f && oBase[1] >= o[1] * 0.98f) return false
+            val szBase = CropMath.outputSize(crop, oBase[0], oBase[1])
+            val fit = min(
+                dest.width() / szBase[0].coerceAtLeast(1).toFloat(),
+                dest.height() / szBase[1].coerceAtLeast(1).toFloat()
+            )
+            return fit * zoomScale > 1.12f
+        }
+
         fun scheduleDetailRefresh() {
             main.removeCallbacks(detailRefresh)
-            val need = isOpen() && (
-                ((tab == EditTab.FILTER || tab.isToneAdjust) && zoomScale > 1.25f) ||
-                tab == EditTab.CROP
-            )
+            val need = isOpen() && (tab == EditTab.CROP || needsDetailPatch())
             if (need) main.postDelayed(detailRefresh, if (comparing) 30L else 140L)
         }
 
@@ -3717,10 +3755,8 @@ class EditSheet @JvmOverloads constructor(
             }
             // 对比态使用进入编辑时的快照，不请求原图补丁，避免放大后又露出最开始的图
             if (comparing) return
-            if ((tab != EditTab.FILTER && !tab.isToneAdjust) || !isOpen() || zoomScale <= 1.25f) return
-            if (srcW <= 0 || srcH <= 0) return
-            if (selection <= 0 && intensity <= 0 && tone.isNeutral && !comparing) return
-            val preview = filterPreviewBmp?.takeIf { !it.isRecycled } ?: return
+            if ((tab != EditTab.FILTER && !tab.isToneAdjust) || !isOpen()) return
+            if (!needsDetailPatch()) return
             val dest = filterPreviewArea()
             if (dest.width() <= 1f || dest.height() <= 1f) return
             val cropSnap = crop
@@ -3728,10 +3764,10 @@ class EditSheet @JvmOverloads constructor(
             val outSz = CropMath.outputSize(cropSnap, o[0], o[1])
             val outW = outSz[0].toFloat(); val outH = outSz[1].toFloat()
             if (outW <= 0f || outH <= 0f) return
-            val ff = filterFit(dest, preview.width.toFloat(), preview.height.toFloat())
+            val ff = filterFit(dest, outW, outH)
             val fit = ff[0]; val tx = ff[1]; val ty = ff[2]
             val screenOut = Matrix()
-            screenOut.postScale(fit * preview.width / outW, fit * preview.height / outH)
+            screenOut.postScale(fit, fit)
             screenOut.postTranslate(tx, ty)
             screenOut.postScale(zoomScale, zoomScale, dest.centerX(), dest.centerY())
             screenOut.postTranslate(zoomTx, zoomTy)
@@ -3789,7 +3825,7 @@ class EditSheet @JvmOverloads constructor(
             val dstW = max(1, (needW * k).roundToInt())
             val dstH = max(1, (needH * k).roundToInt())
             val raw = comparing
-            val key = "${if (raw) "raw" else "flt"}|${selection}|${tone.encode()}|${cropSnap}|${rect.left},${rect.top},${rect.right},${rect.bottom}|${dstW}x${dstH}"
+            val key = "${if (raw) "raw" else "flt"}|${selection}|${intensity}|${tone.encode()}|${cropSnap}|${rect.left},${rect.top},${rect.right},${rect.bottom}|${dstW}x${dstH}"
             if (key == lastDetailKey) return
             val cb = onDetailRequest ?: return
             lastDetailKey = key
@@ -4594,11 +4630,12 @@ class EditSheet @JvmOverloads constructor(
                 canvas.clipPath(clip)
             }
             canvas.drawBitmap(bmp, m, bmpPaint)
-            if (cropped != null || comparing) {
+            if (!comparing) {
                 val patch = detailBmp?.takeIf { !it.isRecycled }
                 val pSrc = detailSrc
-                // 普通态用滤镜补丁；对比态用刚解出的原图补丁
-                if (!comparing && patch != null && pSrc != null && srcW > 0 && srcH > 0 && detailRaw == comparing) {
+                // 普通态直接叠当前原图补丁（滤镜/影调处理结果，或无滤镜时的原图）；
+                // 裁切很小或放大后即使没有滤镜预览也要补清晰度
+                if (patch != null && pSrc != null && srcW > 0 && srcH > 0) {
                     val pm = detailPatchMatrix(patch, pSrc, dest)
                     if (pm != null) canvas.drawBitmap(patch, pm, bmpPaint)
                 }
