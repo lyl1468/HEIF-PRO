@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  导出：SF Symbol「arrow.up.document」的 24/1.6 描线版式。
+  右上折角的文档轮廓，肚里一支朝上的箭头；和移动、复制同一套 24/1.6 描线语言。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.6"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M8.8,3.4H13.2L17.4,7.6V18.4A2.2,2.2 0 0 1 15.2,20.6H8.8A2.2,2.2 0 0 1 6.6,18.4V5.6A2.2,2.2 0 0 1 8.8,3.4Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.6"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M13.2,3.4V6.4A1.2,1.2 0 0 0 14.4,7.6H17.4" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.6"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M12.0,16.0V9.8" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.6"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M9.0,12.6 L12.0,9.6 L15.0,12.6" />
+</vector>

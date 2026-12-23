@@ -33,6 +33,8 @@ class ShareActionMenu @JvmOverloads constructor(
 
     private val scrim = View(context)
     private val card = GlassCard(context)
+    private val divider = View(context)
+    private val dividerWrap = FrameLayout(context)
     private val labels = ArrayList<TextView>(4)
     private val icons = ArrayList<ImageView>()
 
@@ -50,15 +52,31 @@ class ShareActionMenu @JvmOverloads constructor(
 
         addRow("分享", R.drawable.ic_share_line) { onShare?.invoke() }
         addRow("复制", R.drawable.ic_copy_line) { onCopy?.invoke() }
-        addRow("移动") { onMove?.invoke() }
-        addRow("导出 JPG / HDR") { onExport?.invoke() }
+        addRow("移动", R.drawable.ic_move_line) { onMove?.invoke() }
+
+        // 导出合并回同一张菜单卡，只用一条分割线与上面三项隔开，不填色、不加衬底
+        dividerWrap.noFocusFrame()
+        dividerWrap.addView(
+            divider,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, 1, Gravity.CENTER_VERTICAL
+            ).apply {
+                leftMargin = context.dpi(12f)
+                rightMargin = context.dpi(12f)
+            }
+        )
+        card.addView(dividerWrap, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, context.dpi(13f)
+        ))
+
+        addRow("导出 JPG / HDR", R.drawable.ic_export_line) { onExport?.invoke() }
 
         addView(card, LayoutParams(context.dialogWidth(compact = true), LayoutParams.WRAP_CONTENT))
     }
 
     private fun addRow(text: String, iconRes: Int = 0, onClick: () -> Unit) {
-        // 图标统一 26dp 光学框：分享符号本身外接盒更小，铺满框；复制 24/1.6 图形更大，内收 3dp
-        // 两者可见图形都落在约 14dp，粗细与视觉大小一致
+        // 四个 SF 符号统一 26dp 光学框：分享铺满框；复制 / 移动 / 导出 24/1.6 外接盒更大，内收 3dp
+        // 可见图形都落在约 14dp，粗细与视觉大小一致
         val iconBox = context.dpi(26f)
         val gap = context.dpi(10f)
         val row = LinearLayout(context).apply {
@@ -83,7 +101,13 @@ class ShareActionMenu @JvmOverloads constructor(
             )
         }
         if (iconRes != 0) {
-            val inset = if (iconRes == R.drawable.ic_copy_line) context.dpi(3f) else 0
+            val insetDp = when (iconRes) {
+                R.drawable.ic_copy_line,
+                R.drawable.ic_move_line,
+                R.drawable.ic_export_line -> 3f
+                else -> 0f
+            }
+            val inset = context.dpi(insetDp)
             val ic = ImageView(context).apply {
                 setImageResource(iconRes)
                 scaleType = ImageView.ScaleType.FIT_CENTER
@@ -126,7 +150,7 @@ class ShareActionMenu @JvmOverloads constructor(
         if (width <= 0 || height <= 0) return
         paint()
         val w = context.dialogWidth(resources.displayMetrics.widthPixels, compact = true).toFloat()
-        val h = (context.btnH(ButtonKind.LIST_ROW) * 4 + context.dpi(6f) * 2).toFloat()
+        val h = (context.btnH(ButtonKind.LIST_ROW) * 4 + context.dpi(13f) + context.dpi(6f) * 2).toFloat()
         val m = context.dp(12f)
         val topInset = if (android.os.Build.VERSION.SDK_INT >= 30)
             rootWindowInsets?.getInsets(android.view.WindowInsets.Type.statusBars())?.top ?: 0 else 0
@@ -190,5 +214,6 @@ class ShareActionMenu @JvmOverloads constructor(
             it.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
         }
         icons.forEach { it.setColorFilter(p.text) }
+        divider.setBackgroundColor(p.hairline)
     }
 }

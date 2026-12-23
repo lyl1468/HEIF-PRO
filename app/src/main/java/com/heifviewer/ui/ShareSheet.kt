@@ -32,7 +32,7 @@ import java.io.File
  *
  * 顶层：相簿文件夹；点文件夹逐级进入目录，顶部面包屑可跳回任意上级，右上角「新建」只在进入目录后可用。
  * 列表下方固定悬浮「其他文件夹」入口（不随列表滚动），点它进入所有文件的目录树逐级挑选。
- * 底部只留两颗玻璃胶囊：「取消」+ 随 [Mode] 变化的主按钮（复制到此处 / 移动到此处 / 导出到这里）。
+ * 底部只留两颗玻璃胶囊：「取消」+ 随 [Mode] 变化的主按钮（复制到文件夹 / 移动到文件夹 / 导出到此处）。
  */
 class ShareSheet @JvmOverloads constructor(
     context: Context,
@@ -45,8 +45,8 @@ class ShareSheet @JvmOverloads constructor(
     }
 
     enum class Mode(val title: String, val action: String) {
-        COPY("复制到", "复制到此处"),
-        MOVE("移动到", "移动到此处"),
+        COPY("复制到", "复制到文件夹"),
+        MOVE("移动到", "移动到文件夹"),
         EXPORT("导出到", "导出到此处")
     }
 
