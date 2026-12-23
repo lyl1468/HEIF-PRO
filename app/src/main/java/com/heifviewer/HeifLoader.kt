@@ -589,10 +589,13 @@ object HeifLoader {
             val rot = if (raw.size > 8) raw[8] else 0
             val mirror = if (raw.size > 9) raw[9] else 0
             val info = infoOf(raw)
+            // 富士 X-T5 等机内直出的 HIF 是 sRGB（transfer=SDR），不是 HLG/PQ。
+            // 之前只要页面开着 HDR 就把它送进 HDR 解码器，被 native 拒绝后整图失败，只剩缩略图。
+            val hdrDecode = hdr && (info.transfer == "HLG" || info.transfer == "PQ")
 
             var (tw, th) = scaleTo(srcW, srcH, maxDim)
             // 像素上限：再大只是拿内存换心理安慰（61MP 全尺寸 ARGB_8888 要 244MB）
-            val maxPixels = if (hdr) 14_000_000.0 else 40_000_000.0
+            val maxPixels = if (hdrDecode) 14_000_000.0 else 40_000_000.0
             val pixels = tw.toDouble() * th.toDouble()
             if (pixels > maxPixels) {
                 val s = sqrt(maxPixels / pixels)
@@ -600,7 +603,7 @@ object HeifLoader {
                 th = maxOf(1, (th * s).toInt())
             }
 
-            val bitmap = if (hdr) {
+            val bitmap = if (hdrDecode) {
                 // 必须是 LINEAR_EXTENDED_SRGB：EXTENDED_SRGB 的传递函数是 sRGB 伽马，
                 // 把线性光写进去会被当成编码值再解码一次，暗部死黑、高光爆掉。
                 Bitmap.createBitmap(
@@ -611,7 +614,7 @@ object HeifLoader {
                 Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
             }
 
-            val ret = if (hdr) {
+            val ret = if (hdrDecode) {
                 HeifNative.decodeToBitmapHdr(fd.fd, bitmap, hdrPeak(context), false)
             } else {
                 HeifNative.decodeToBitmap(fd.fd, bitmap)
@@ -622,7 +625,7 @@ object HeifLoader {
                 throw IllegalStateException(HeifNative.lastError().ifEmpty { "解码失败（$ret）" })
             }
             val upright = if (rot != 0 || mirror != 0) applyIrot(bitmap, rot, mirror) else bitmap
-            return Decoded(info, upright, cost, hdr)
+            return Decoded(info, upright, cost, hdrDecode)
         }
     }
 
@@ -981,9 +984,11 @@ object HeifLoader {
             val mirror = if (raw.size > 9) raw[9] else 0
             // width/height 一律是**原图**尺寸（infoOf 保证）：高清补丁要按它把视口换算回原图坐标。
             val info = infoOf(raw, pw, ph)
+            // 与整图同一口径：非 HLG/PQ 的 HIF（富士/松下 SDR 直出）走 SDR 预览解码
+            val hdrPreview = hdr && (info.transfer == "HLG" || info.transfer == "PQ")
             val start = System.currentTimeMillis()
             // 预览也用同一套色调映射：换成全尺寸时只变清晰度，亮度不跳
-            val bmp = if (hdr) {
+            val bmp = if (hdrPreview) {
                 Bitmap.createBitmap(
                     pw, ph, Bitmap.Config.RGBA_F16, true,
                     ColorSpace.get(ColorSpace.Named.LINEAR_EXTENDED_SRGB)
@@ -991,7 +996,7 @@ object HeifLoader {
             } else {
                 Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
             }
-            val ret = if (hdr) {
+            val ret = if (hdrPreview) {
                 HeifNative.decodePreviewHdr(fd.fd, bmp, peak, false)
             } else {
                 HeifNative.decodePreview(fd.fd, bmp)
@@ -1002,7 +1007,7 @@ object HeifLoader {
             }
             val cost = System.currentTimeMillis() - start
             val upright = if (rot != 0 || mirror != 0) applyIrot(bmp, rot, mirror) else bmp
-            return Decoded(info, upright, cost, hdr, true)
+            return Decoded(info, upright, cost, hdrPreview, true)
         }
     }
 
@@ -1026,6 +1031,8 @@ object HeifLoader {
             val rot = if (raw.size > 8) raw[8] else 0
             val mirror = if (raw.size > 9) raw[9] else 0
             val odd = rot % 2 == 1
+            // 非 HLG/PQ（富士/松下 SDR 直出）即使页面全局开着 HDR，局部补丁也必须走 SDR
+            val hdrDecode = hdr && (transferName(raw[5]) == "HLG" || transferName(raw[5]) == "PQ")
 
             // 正立矩形 -> 容器矩形（只涉及 90° 的整数倍，映射后仍是轴对齐矩形）
             var cx = x
@@ -1041,7 +1048,7 @@ object HeifLoader {
             // 解出来的是容器方向的块，转 90° 的图要按"横过来"申请临时位图
             val tmpW = if (odd) dstH else dstW
             val tmpH = if (odd) dstW else dstH
-            val tmp = if (hdr) {
+            val tmp = if (hdrDecode) {
                 Bitmap.createBitmap(tmpW, tmpH, Bitmap.Config.RGBA_F16, true,
                     ColorSpace.get(ColorSpace.Named.LINEAR_EXTENDED_SRGB))
             } else {
@@ -1053,7 +1060,7 @@ object HeifLoader {
             // 这类图只能等 applyIrot 转正之后再整块交出去（onDone）。
             if (rot == 0 && mirror == 0) onStart?.invoke(tmp)
             if (REGION_DEBUG) android.util.Log.d("HeifRegion", "region rot=$rot mirror=$mirror 容器块 ${cwid}x${chei}@($cx,$cy)")
-            val ret = if (hdr) {
+            val ret = if (hdrDecode) {
                 val pk = if (peakOverride > 0f) peakOverride else hdrPeak(context)
                 HeifNative.decodeRegion(fd.fd, tmp, cx, cy, cwid, chei, true, pk, onTile, 0, fgamut)
             } else {
