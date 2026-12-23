@@ -4074,8 +4074,16 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         val app = applicationContext
         Thread {
             val r = com.heifviewer.ui.MediaExport.export(
-                app, uri, name, isVid, target
-            ) { cancelRequested }
+                app, uri, name, isVid, target,
+                cancelled = { cancelRequested },
+                onProgress = { frac ->
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed && taskProgress.isActive() && !cancelRequested) {
+                            taskProgress.update(0, frac)
+                        }
+                    }
+                }
+            )
             runOnUiThread {
                 if (isFinishing || isDestroyed) {
                     taskProgress.finish()

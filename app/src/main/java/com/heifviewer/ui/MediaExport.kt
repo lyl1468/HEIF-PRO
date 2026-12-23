@@ -20,6 +20,7 @@ import java.io.InputStream
  * - 照片：HDR 源（HLG/PQ 或增益图）输出 Ultra HDR JPEG；其余输出普通 JPG（质量 95）。
  * - 视频：保持原文件直接复制。
  * - 先写 `.tmp` 再改名；取消时删掉当前临时文件，已完成的文件保留。
+ * - 文件内进度：原样复制按已写字节 / 总字节；HDR 条带按处理行数；无法测量的阶段给阶段进度。
  */
 object MediaExport {
 
@@ -33,9 +34,12 @@ object MediaExport {
         name: String,
         isVideo: Boolean,
         targetDir: File,
-        cancelled: () -> Boolean
+        cancelled: () -> Boolean,
+        onProgress: (Float) -> Unit = {}
     ): Int {
         if (cancelled()) return CANCELLED
+        val reporter = ProgressReporter(onProgress)
+        reporter.report(0f)
         var tmp: File? = null
         return try {
             if (!targetDir.exists() && !targetDir.mkdirs()) return FAILED
@@ -51,11 +55,12 @@ object MediaExport {
             val result = if (isVideo || isJpegSource) {
                 // 视频原样复制；JPG/Ultra HDR JPG 也直接复制：不重编码既保留原始增益图与画质，
                 // 又避免把 7680×4320 的大疆 HDR 图重新解成 F16 再编码一次
-                exportVideo(context, uri, t, out, cancelled)
+                exportVideo(context, uri, t, out, cancelled, reporter::report)
             } else {
-                exportPhoto(context, uri, t, out, cancelled)
+                exportPhoto(context, uri, t, out, cancelled, reporter::report)
             }
             if (result == OK) {
+                reporter.report(1f)
                 MediaScannerConnection.scanFile(
                     context, arrayOf(out.absolutePath),
                     if (isVideo) null else arrayOf("image/jpeg"), null
@@ -75,9 +80,12 @@ object MediaExport {
         uri: Uri,
         tmp: File,
         out: File,
-        cancelled: () -> Boolean
+        cancelled: () -> Boolean,
+        report: (Float) -> Unit
     ): Int {
         val input = openSource(context, uri) ?: return FAILED
+        val total = sourceSize(context, uri)
+        var copied = 0L
         try {
             input.use { ins ->
                 FileOutputStream(tmp).buffered().use { os ->
@@ -87,6 +95,10 @@ object MediaExport {
                         val n = ins.read(buf)
                         if (n < 0) break
                         os.write(buf, 0, n)
+                        copied += n
+                        if (total > 0L) {
+                            report(copied.toFloat() / total.toFloat())
+                        }
                     }
                     os.flush()
                 }
@@ -94,6 +106,7 @@ object MediaExport {
             if (cancelled()) return CANCELLED
             if (tmp.length() <= 0L) return FAILED
             if (!tmp.renameTo(out)) return FAILED
+            report(1f)
             return OK
         } finally {
             if (tmp.exists()) tmp.delete()
@@ -105,9 +118,11 @@ object MediaExport {
         uri: Uri,
         tmp: File,
         out: File,
-        cancelled: () -> Boolean
+        cancelled: () -> Boolean,
+        report: (Float) -> Unit
     ): Int {
         if (cancelled()) return CANCELLED
+        report(0.02f)
         HeifLoader.prepareForExport()
         val size = HeifLoader.originalUprightSize(context, uri) ?: return FAILED
         val maxDim = maxOf(size[0], size[1]).coerceAtLeast(1)
@@ -118,8 +133,14 @@ object MediaExport {
         if (srcHlg || srcGain) {
             try {
                 if (srcHlg) {
-                    val exp = ToneGrading.exportHdrFromHeif(context, uri, FujiLuts.GAMUT_F, ToneSettings(), cancelled)
+                    report(0.05f)
+                    val exp = ToneGrading.exportHdrFromHeif(
+                        context, uri, FujiLuts.GAMUT_F, ToneSettings(), cancelled
+                    ) { p ->
+                        report(0.05f + p.coerceIn(0f, 1f) * 0.75f)
+                    }
                     if (exp != null) {
+                        report(0.82f)
                         try {
                             hdrBytes = UltraHdr.encode(exp.base, exp.gain, exp.gainMaxLog)
                         } finally {
@@ -128,6 +149,7 @@ object MediaExport {
                         }
                     }
                 } else {
+                    report(0.05f)
                     var f16: Bitmap? = null
                     try {
                         val g = HeifLoader.decodeFilterGainLinear(context, uri, maxDim, cancelled)
@@ -136,12 +158,18 @@ object MediaExport {
                         val src = f16
                         if (src != null) {
                             f16 = null
+                            report(0.35f)
                             if (cancelled()) {
                                 src.takeIf { !it.isRecycled }?.recycle()
                                 return CANCELLED
                             }
-                            val exp = ToneGrading.exportHdr(src, gamut, ToneSettings(), cancelled = cancelled)
+                            val exp = ToneGrading.exportHdr(
+                                src, gamut, ToneSettings(), cancelled = cancelled
+                            ) { p ->
+                                report(0.35f + p.coerceIn(0f, 1f) * 0.45f)
+                            }
                             if (exp != null) {
+                                report(0.82f)
                                 try {
                                     hdrBytes = UltraHdr.encode(exp.base, exp.gain, exp.gainMaxLog)
                                 } finally {
@@ -162,12 +190,16 @@ object MediaExport {
 
         val bytes = hdrBytes
         if (bytes != null) {
-            val wrote = writeBytes(tmp, bytes, cancelled)
+            val wrote = writeBytes(tmp, bytes, cancelled) { p ->
+                report(0.86f + p.coerceIn(0f, 1f) * 0.14f)
+            }
             if (wrote != OK) return wrote
         } else {
+            report(0.15f)
             var full: Bitmap? = null
             try {
                 full = HeifLoader.decodeFilterSdrBase(context, uri, maxDim) ?: return FAILED
+                report(0.45f)
                 if (cancelled()) return CANCELLED
                 var ok = false
                 FileOutputStream(tmp).buffered().use { os ->
@@ -175,6 +207,7 @@ object MediaExport {
                     os.flush()
                 }
                 if (!ok) return FAILED
+                report(0.92f)
             } finally {
                 full?.takeIf { !it.isRecycled }?.recycle()
             }
@@ -182,10 +215,16 @@ object MediaExport {
         if (cancelled()) return CANCELLED
         if (tmp.length() <= 0L) return FAILED
         if (!tmp.renameTo(out)) return FAILED
+        report(1f)
         return OK
     }
 
-    private fun writeBytes(tmp: File, bytes: ByteArray, cancelled: () -> Boolean): Int {
+    private fun writeBytes(
+        tmp: File,
+        bytes: ByteArray,
+        cancelled: () -> Boolean,
+        report: (Float) -> Unit
+    ): Int {
         FileOutputStream(tmp).buffered().use { os ->
             var off = 0
             while (off < bytes.size) {
@@ -193,6 +232,7 @@ object MediaExport {
                 val n = minOf(64 * 1024, bytes.size - off)
                 os.write(bytes, off, n)
                 off += n
+                if (bytes.isNotEmpty()) report(off.toFloat() / bytes.size.toFloat())
             }
             os.flush()
         }
@@ -201,12 +241,53 @@ object MediaExport {
 
     private fun openSource(context: Context, uri: Uri): InputStream? = runCatching {
         if (uri.scheme == "file" || uri.scheme == null) {
-            val p = uri.path ?: return null
+            val p = uri.path ?: return@runCatching null
             FileInputStream(File(p))
         } else {
             context.contentResolver.openInputStream(uri)
         }
     }.getOrNull()
+
+    /** 原样复制的真实字节进度：先查媒体库 SIZE，拿不到再试文件描述符长度 */
+    private fun sourceSize(context: Context, uri: Uri): Long {
+        if (uri.scheme == "file" || uri.scheme == null) {
+            val p = uri.path
+            if (p != null) return File(p).length()
+        }
+        val queried = runCatching {
+            context.contentResolver.query(
+                uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                    if (idx >= 0 && !c.isNull(idx)) c.getLong(idx) else 0L
+                } else {
+                    0L
+                }
+            } ?: 0L
+        }.getOrDefault(0L)
+        if (queried > 0L) return queried
+        return runCatching {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0L
+        }.getOrDefault(0L)
+    }
+
+    /** 最多约 1% 一次，避免复制大文件时每 64KB 都往主线程丢一次刷新 */
+    private class ProgressReporter(private val sink: (Float) -> Unit) {
+        private var lastPct = -1
+        private var lastAt = 0L
+
+        fun report(fraction: Float) {
+            val p = fraction.coerceIn(0f, 1f)
+            val pct = (p * 100f).toInt().coerceIn(0, 100)
+            val now = android.os.SystemClock.uptimeMillis()
+            if (pct != lastPct && (pct == 0 || pct == 100 || now - lastAt >= 35L)) {
+                lastPct = pct
+                lastAt = now
+                sink(p)
+            }
+        }
+    }
 
     private fun uniqueOut(dir: File, stem: String, ext: String): File {
         val first = File(dir, "$stem.$ext")

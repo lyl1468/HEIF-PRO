@@ -845,6 +845,7 @@ object ToneGrading {
     private fun exportHdrCore(
         sw: Int, sh: Int, rot: Int, mirror: Int, gamut: Int, tone: ToneSettings,
         cancelled: () -> Boolean = { false },
+        onProgress: (Float) -> Unit = {},
         readBand: (sy: Int, rows: Int) -> java.nio.ShortBuffer?
     ): HdrExport? {
         val r = ((rot % 4) + 4) % 4
@@ -943,6 +944,7 @@ object ToneGrading {
             }
             base.setPixels(strip, 0, stripW, dstX, dstY, stripW, stripH)
             sy += rows
+            if (sh > 0) onProgress(sy.toFloat() / sh.toFloat())
         }
         if (failed || cancelled()) {
             base.takeIf { !it.isRecycled }?.recycle()
@@ -975,7 +977,8 @@ object ToneGrading {
      */
     fun exportHdrFromHeif(context: android.content.Context, uri: android.net.Uri,
                           gamut: Int, tone: ToneSettings,
-                          cancelled: () -> Boolean = { false }): HdrExport? {
+                          cancelled: () -> Boolean = { false },
+                          onProgress: (Float) -> Unit = {}): HdrExport? {
         val raw = runCatching { com.heifviewer.HeifLoader.probeOf(context, uri) }.getOrNull() ?: return null
         val sw = raw[0]
         val sh = raw[1]
@@ -989,7 +992,7 @@ object ToneGrading {
             val buf = java.nio.ByteBuffer.allocateDirect(sw * bandRows * 8)
                 .order(java.nio.ByteOrder.nativeOrder())
             val cs = android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.LINEAR_EXTENDED_SRGB)
-            exportHdrCore(sw, sh, rot, mirror, gamut, tone, cancelled) { sy, rows ->
+            exportHdrCore(sw, sh, rot, mirror, gamut, tone, cancelled, onProgress) { sy, rows ->
                 val band = runCatching {
                     Bitmap.createBitmap(sw, rows, Bitmap.Config.RGBA_F16, false, cs)
                 }.getOrNull() ?: return@exportHdrCore null
@@ -1016,7 +1019,8 @@ object ToneGrading {
      */
     fun exportHdr(f16: Bitmap, gamut: Int, tone: ToneSettings,
                   rot: Int = 0, mirror: Int = 0,
-                  cancelled: () -> Boolean = { false }): HdrExport? {
+                  cancelled: () -> Boolean = { false },
+                  onProgress: (Float) -> Unit = {}): HdrExport? {
         if (f16.config != Bitmap.Config.RGBA_F16) return null
         val sw = f16.width
         val sh = f16.height
@@ -1028,7 +1032,7 @@ object ToneGrading {
         if (!copied) return null
         buf.rewind()
         val all = buf.asShortBuffer()
-        return exportHdrCore(sw, sh, rot, mirror, gamut, tone, cancelled) { sy, rows ->
+        return exportHdrCore(sw, sh, rot, mirror, gamut, tone, cancelled, onProgress) { sy, rows ->
             val d = all.duplicate()
             d.position(sy * sw * 4)
             d.limit((sy + rows) * sw * 4)

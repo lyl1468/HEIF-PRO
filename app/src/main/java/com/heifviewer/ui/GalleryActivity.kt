@@ -2502,7 +2502,18 @@ class GalleryActivity : Activity() {
                     cancelled = true
                     break
                 }
-                val r = MediaExport.export(this, p.uri, p.name, p.isVideo, target) { cancelRequested }
+                val base = processed
+                val r = MediaExport.export(
+                    this, p.uri, p.name, p.isVideo, target,
+                    cancelled = { cancelRequested },
+                    onProgress = { frac ->
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed && taskProgress.isActive() && !cancelRequested) {
+                                taskProgress.update(base, frac)
+                            }
+                        }
+                    }
+                )
                 if (r == MediaExport.CANCELLED) {
                     cancelled = true
                     break
@@ -2512,7 +2523,7 @@ class GalleryActivity : Activity() {
                 val n = processed
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed && taskProgress.isActive()) {
-                        taskProgress.update(n)
+                        taskProgress.update(n, 0f)
                     }
                 }
             }

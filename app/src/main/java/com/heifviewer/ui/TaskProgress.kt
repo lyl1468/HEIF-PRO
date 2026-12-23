@@ -4,9 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.PorterDuff
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Environment
 import android.text.TextUtils
 import android.util.AttributeSet
@@ -15,15 +13,15 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.heifviewer.R
 import java.io.File
 
 /**
- * 导出 / 复制 / 移动的进度浮层：居中一张小卡，整屏遮罩不可点，返回键由宿主拦住。
- * 信息保持克制：标题、目标目录（不带「导出到」）、进度条、`已完成 2 / 5 张`、取消。
+ * 导出 / 复制 / 移动的进度浮层：居中一张毛玻璃小卡，整屏遮罩不可点，返回键由宿主拦住。
+ *
+ * 信息只保留：标题、目标文件夹名、进度条、`已完成张数 / 总张数`、百分比、取消按钮。
+ * 百分比与进度条按「已完成文件数 + 当前文件进度」合成，单张导出也能连续推进。
  */
 class TaskProgress @JvmOverloads constructor(
     context: Context,
@@ -34,12 +32,12 @@ class TaskProgress @JvmOverloads constructor(
 
     private val scrim = View(context)
     private val card = GlassCard(context)
-    private val iconBox = FrameLayout(context)
-    private val icon = ImageView(context)
     private val title = TextView(context)
-    private val path = TextView(context)
+    private val folder = TextView(context)
     private val bar = RoundedProgressView(context)
+    private val metrics = LinearLayout(context)
     private val count = TextView(context)
+    private val percent = TextView(context)
     private val cancelBtn = DialogButton(context)
 
     private var active = false
@@ -48,7 +46,7 @@ class TaskProgress @JvmOverloads constructor(
     private var unitText = "张"
     private var titleText = "正在导出"
     private var cancelText = "取消导出"
-    private var dirText = ""
+    private var folderText = ""
 
     private val showRunnable = Runnable { if (active) showNow() }
 
@@ -78,7 +76,7 @@ class TaskProgress @JvmOverloads constructor(
         card.clipToPadding = false
         card.setPadding(context.dpi(24f), context.dpi(20f), context.dpi(24f), context.dpi(20f))
         val screenW = resources.displayMetrics.widthPixels
-        val w = context.dialogWidth(screenW, wide = true)
+        val w = context.dialogWidth(screenW)
         addView(
             card,
             LayoutParams(w, LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply {
@@ -87,52 +85,47 @@ class TaskProgress @JvmOverloads constructor(
             }
         )
 
-        iconBox.clipToOutline = true
-        icon.setImageResource(R.drawable.ic_folder_sf)
-        icon.scaleType = ImageView.ScaleType.FIT_CENTER
-        iconBox.addView(
-            icon,
-            FrameLayout.LayoutParams(context.dpi(26f), context.dpi(26f), Gravity.CENTER)
-        )
-        card.addView(
-            iconBox,
-            LinearLayout.LayoutParams(context.dpi(52f), context.dpi(52f)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-            }
-        )
-
         title.gravity = Gravity.CENTER
         title.includeFontPadding = false
         title.maxLines = 1
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f)
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
         title.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        card.addView(
-            title,
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dpi(14f) }
-        )
+        card.addView(title, LinearLayout.LayoutParams(-1, -2))
 
-        path.gravity = Gravity.CENTER
-        path.includeFontPadding = false
-        path.maxLines = 1
-        path.ellipsize = TextUtils.TruncateAt.MIDDLE
-        path.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        folder.gravity = Gravity.CENTER
+        folder.includeFontPadding = false
+        folder.maxLines = 1
+        folder.ellipsize = TextUtils.TruncateAt.MIDDLE
+        folder.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         card.addView(
-            path,
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dpi(6f) }
+            folder,
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dpi(5f) }
         )
 
         card.addView(
             bar,
-            LinearLayout.LayoutParams(-1, context.dpi(6f)).apply { topMargin = context.dpi(18f) }
+            LinearLayout.LayoutParams(-1, context.dpi(5f)).apply { topMargin = context.dpi(19f) }
         )
 
-        count.gravity = Gravity.CENTER
+        count.gravity = Gravity.START or Gravity.CENTER_VERTICAL
         count.includeFontPadding = false
         count.maxLines = 1
-        count.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        count.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        count.fontFeatureSettings = "tnum"
+        percent.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        percent.includeFontPadding = false
+        percent.maxLines = 1
+        percent.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        percent.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        percent.fontFeatureSettings = "tnum"
+        metrics.orientation = LinearLayout.HORIZONTAL
+        metrics.gravity = Gravity.CENTER_VERTICAL
+        metrics.noFocusFrame()
+        metrics.addView(count, LinearLayout.LayoutParams(0, -2, 1f))
+        metrics.addView(percent, LinearLayout.LayoutParams(-2, -2))
         card.addView(
-            count,
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dpi(9f) }
+            metrics,
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = context.dpi(10f) }
         )
 
         cancelBtn.variant = DialogButton.Variant.SECONDARY
@@ -146,14 +139,16 @@ class TaskProgress @JvmOverloads constructor(
         }
         card.addView(
             cancelBtn,
-            LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = context.dpi(16f) }
+            LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = context.dpi(16f)
+            }
         )
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val avail = MeasureSpec.getSize(widthMeasureSpec)
         if (avail > 0) {
-            val cw = context.dialogWidth(avail, wide = true)
+            val cw = context.dialogWidth(avail)
             (card.layoutParams as? LayoutParams)?.let { if (it.width != cw) it.width = cw }
         }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
@@ -176,7 +171,7 @@ class TaskProgress @JvmOverloads constructor(
         cancelRequested = false
         this.titleText = titleText
         this.cancelText = cancelText
-        this.dirText = displayPath(target)
+        this.folderText = folderNameOf(target)
         totalCount = total
         unitText = unit
         removeCallbacks(showRunnable)
@@ -187,11 +182,24 @@ class TaskProgress @JvmOverloads constructor(
         }
     }
 
-    fun update(done: Int) {
+    /**
+     * @param done 已处理完的文件数
+     * @param fileFraction 当前文件的完成比例（0..1）；复制 / 移动没有文件内进度时保持默认 0
+     */
+    @JvmOverloads
+    fun update(done: Int, fileFraction: Float = 0f) {
         if (!active) return
         val d = done.coerceIn(0, maxOf(0, totalCount))
-        count.text = "已完成 $d / $totalCount $unitText"
-        bar.fraction = if (totalCount > 0) d.toFloat() / totalCount.toFloat() else 0f
+        val f = if (fileFraction.isFinite()) fileFraction.coerceIn(0f, 1f) else 0f
+        val overall = if (totalCount > 0) {
+            ((d + f) / totalCount.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        count.text = "$d / $totalCount $unitText"
+        val pct = if (overall >= 0.9999f) 100 else (overall * 100f).toInt().coerceIn(0, 99)
+        percent.text = "$pct%"
+        bar.fraction = overall
         bar.invalidate()
     }
 
@@ -225,11 +233,11 @@ class TaskProgress @JvmOverloads constructor(
         if (!active) return
         paintSkin()
         title.text = titleText
-        path.text = dirText
+        folder.text = folderText
         cancelBtn.text = cancelText
         cancelBtn.isEnabled = true
-        cancelTextState()
-        update(0)
+        paintCancel()
+        update(0, 0f)
         scrim.animate().cancel()
         card.animate().cancel()
         card.attachBackdrop(parent as? ViewGroup, exclude = this)
@@ -247,20 +255,14 @@ class TaskProgress @JvmOverloads constructor(
 
     private fun paintSkin() {
         val p = Theme.palette
-        card.applyGlassSkin(34f)
+        card.applyGlassSkin(30f)
         scrim.setBackgroundColor(Color.argb(maxOf(p.scrim, 0x55), 0, 0, 0))
         title.setTextColor(p.textBright)
-        path.setTextColor(p.textDim)
+        folder.setTextColor(p.textDim)
         count.setTextColor(p.textDim)
-        val a = p.accent
-        iconBox.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = context.dp(17f)
-            setColor(Color.argb(31, Color.red(a), Color.green(a), Color.blue(a)))
-        }
-        icon.setColorFilter(a, PorterDuff.Mode.SRC_IN)
+        percent.setTextColor(p.textSecondary)
         bar.trackColor = p.cell
-        bar.fillColor = a
+        bar.fillColor = p.accent
         bar.invalidate()
         paintCancel()
     }
@@ -269,16 +271,13 @@ class TaskProgress @JvmOverloads constructor(
         cancelBtn.applySkin()
     }
 
-    private fun cancelTextState() = paintCancel()
-
-    private fun displayPath(dir: File): String {
-        val root = Environment.getExternalStorageDirectory().absolutePath
+    /** 只显示目标文件夹名；根目录显示「内部存储」，不再显示完整路径 */
+    private fun folderNameOf(dir: File): String {
+        val root = Environment.getExternalStorageDirectory()
         val p = runCatching { dir.canonicalPath }.getOrNull() ?: dir.absolutePath
-        return when {
-            p == root -> "内部存储"
-            p.startsWith("$root/") -> p.removePrefix("$root/")
-            else -> p
-        }
+        val rp = runCatching { root.canonicalPath }.getOrNull() ?: root.absolutePath
+        if (p == rp || p == root.absolutePath) return "内部存储"
+        return dir.name.ifEmpty { p.substringAfterLast('/').ifEmpty { "当前文件夹" } }
     }
 
     private class RoundedProgressView(context: Context) : View(context) {
