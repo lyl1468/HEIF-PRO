@@ -2539,6 +2539,8 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
                     editBaseOwned = true
                     editSheet.setBase(hdr)
                     if (oldOwned && old != null && old !== hdr && !old.isRecycled) old.recycle()
+                    // 底图从 SDR 换回 HDR 后，已有滤镜/影调的预览也要按新底图重算，避免原图与滤镜颜色不一致
+                    if (editSelection > 0 || !editTone.isNeutral) retriggerEditAfterLinear()
                 }
             }
         }
@@ -2728,8 +2730,11 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
             editSheet.clearPreview()
             return
         }
-        // HDR 无影调时保持 HDR 预览；拖回 0 的过程先保留上一帧，松手后由完整预览恢复 HDR
-        if (editIsHdr && tone.isNeutral) return
+        // HDR 把影调拖回 0：立即回到当前滤镜的无影调预览（有 LUT 走线性 HDR 快帧，松手后再补高清）
+        if (editIsHdr && tone.isNeutral) {
+            requestEditPreview(sel, inten, false)
+            return
+        }
         // 原图 + HDR + 三路影调：在 HDR 线性域调色；
         // 有 HDR 显示余量时直接出 RGBA_F16 真 HDR，否则压回 SDR 底图兜底
         if (editIsHdr && sel <= 0 && !tone.isNeutral && !editLinFailed) {
