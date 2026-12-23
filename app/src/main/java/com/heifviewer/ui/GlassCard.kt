@@ -23,7 +23,7 @@ import android.widget.LinearLayout
  * 1. [attachBackdrop] 把宿主画面抓成模糊背板，按卡片所在位置取源区域绘制；
  * 2. 沿用 [Material] 的统一玻璃染色（主题切换后自然生效）；
  * 3. 0.5dp 发丝边，圆角由 [cornerRadiusDp] 控制；
- * 4. 卡片默认裁切子视图，配合 [DialogButton] 的紧凑按压，按钮不会冲出弹窗边界。
+ * 4. 卡片保留裁切，按钮放大余量由卡片内边距消化；按钮到卡片之间的行容器由 [Press] 自动放开裁切。
  *
  * 使用方式：
  * ```
@@ -59,6 +59,10 @@ open class GlassCard @JvmOverloads constructor(
         orientation = VERTICAL
         setWillNotDraw(false)
         isClickable = true
+        // 卡片内边距是给子按钮按压放大留的余量：不能让 ViewGroup 按 padding 或自身 bounds
+        // 再裁一刀。边界统一由 dispatchDraw 的圆角路径裁剪：既放进内边距又不冲出弹窗。
+        clipChildren = false
+        clipToPadding = false
     }
 
     /** 从当前主题取玻璃染色与描边；圆角单独传，因为不同弹窗形状不同 */
@@ -143,5 +147,22 @@ open class GlassCard @JvmOverloads constructor(
         rim.strokeWidth = 0.5f * density
         val inset = rim.strokeWidth / 2f
         c.drawRoundRect(inset, inset, w - inset, h - inset, r, r, rim)
+    }
+
+    /** 子视图可以画进 padding（按钮按压放大的余量），但只能是卡片圆角以内的范围 */
+    override fun dispatchDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) {
+            super.dispatchDraw(canvas)
+            return
+        }
+        val r = cornerRadiusDp * density
+        clip.reset()
+        clip.addRoundRect(0f, 0f, w, h, r, r, Path.Direction.CW)
+        val save = canvas.save()
+        canvas.clipPath(clip)
+        super.dispatchDraw(canvas)
+        canvas.restoreToCount(save)
     }
 }

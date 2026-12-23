@@ -54,6 +54,7 @@ import java.io.File
 import java.util.concurrent.Executors
 import com.heifviewer.ui.ADDED_SRC_MEDIA
 import com.heifviewer.ui.Chip
+import com.heifviewer.ui.ButtonKind
 import com.heifviewer.ui.Curves
 import com.heifviewer.ui.Favorites
 import com.heifviewer.ui.Trash
@@ -359,18 +360,15 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
                 Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             ).apply { bottomMargin = (14 * density).toInt() }
         )
-        // 查看器里三块都胀、都回弹，胀的是"整块玻璃"，不是块里那颗图标：
-        //   HDR 药丸 / 左下角那颗胶囊 / 右下角垃圾桶。
-        // 两颗胶囊按底栏那条老规矩用 1.1（宽度大，1.2 会像气球）；
-        // 垃圾桶是 48 的圆钮，1.2 —— 两者实际多出来的边都在 5dp 上下，看上去一样重。
+        // 底部三块按 48dp 底栏档放大 1.10；顶栏返回按 36dp 小按钮档放大 1.10。
         // HDR 药丸的触摸被 ViewerRoot 整串收走（子 View 拿不到事件），它的回弹在根层喂，这里不挂。
         // 工具胶囊与垃圾桶是真按钮（根层放行），按在图标上、胀的是整颗壳。
-        Press.attach(info, actions, Press.CAPSULE_SCALE)
-        Press.attach(heart, actions, Press.CAPSULE_SCALE)
-        Press.attach(edit, actions, Press.CAPSULE_SCALE)
-        Press.attach(trash, Press.DOWN_SCALE)
-        Press.attach(share, Press.DOWN_SCALE)
-        Press.attach(back, Press.DOWN_SCALE)
+        Press.attach(info, actions, ButtonKind.BOTTOM_NAV)
+        Press.attach(heart, actions, ButtonKind.BOTTOM_NAV)
+        Press.attach(edit, actions, ButtonKind.BOTTOM_NAV)
+        Press.attach(trash, ButtonKind.BOTTOM_NAV)
+        Press.attach(share, ButtonKind.BOTTOM_NAV)
+        Press.attach(back, ButtonKind.SMALL)
         Favorites.attach(this)
         Trash.attach(this)
 

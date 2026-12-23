@@ -90,7 +90,6 @@ class ExportSheet @JvmOverloads constructor(
                 .apply { topMargin = dp(7f).toInt() }
         )
 
-        val btnH = dp(48f).toInt()
         val gap = dp(10f).toInt()
 
         saveBtn.text = "存为新图"
@@ -159,21 +158,21 @@ class ExportSheet @JvmOverloads constructor(
         val actionRow = LinearLayout(context)
         actionRow.orientation = LinearLayout.HORIZONTAL
         actionRow.gravity = Gravity.CENTER_VERTICAL
-        // 行高等于按钮高度，放开子视图裁切让 1.06 的按压胀幅完整显示；卡片内边距兜底
+        // 行高由组件决定，放开子视图裁切让 1.05 的按压胀幅完整显示；卡片内边距兜底
         actionRow.clipChildren = false
         actionRow.clipToPadding = false
         actionRow.addView(
             saveBtn,
-            LinearLayout.LayoutParams(0, btnH, 1f)
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
         actionRow.addView(
             cancelBtn,
-            LinearLayout.LayoutParams(0, btnH, 1f)
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 .apply { leftMargin = gap }
         )
         card.addView(
             actionRow,
-            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, btnH)
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                 .apply { topMargin = dp(14f).toInt() }
         )
 

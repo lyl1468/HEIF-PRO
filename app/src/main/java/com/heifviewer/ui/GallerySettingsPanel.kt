@@ -173,11 +173,12 @@ class GallerySettingsPanel @JvmOverloads constructor(
     }
 
     /**
-     * 分段胶囊的按压缩放：和全站 [Press] 胶囊同一档（1.1），整条轨道 / 选中片 / 文字一起放大。
+     * 分段胶囊的按压缩放：按全站分段档 [ButtonKind.SEGMENTED] 只放大 1.04
+     * （34 → 35.36，上限 36），比底栏胶囊克制得多；整条轨道 / 选中片 / 文字一起放大。
      *
      * 这颗控件是自己画的，没有 View 可以 animate，所以缩放值也自己驱动：
-     * 缩的是整颗胶囊，不是其中某一格；1.1 倍后仍落在本行高度内、左右也留在卡片内，
-     * 不会压到上下相邻的胶囊。
+     * 缩的是整颗胶囊，不是其中某一格；放大后仍落在本行上下留白与卡片内边距内，
+     * 不会压到上下相邻的胶囊，也不会被卡片裁切。
      */
     private var pressK = 1f
     private var pressAnim: android.animation.ValueAnimator? = null
@@ -196,7 +197,7 @@ class GallerySettingsPanel @JvmOverloads constructor(
         pressAnim = a
     }
 
-    private fun pressDown() = pressKTo(Press.CAPSULE_SCALE, Press.DOWN_MS, Curves.Decel)
+    private fun pressDown() = pressKTo(ButtonKind.SEGMENTED.pressScale, Press.DOWN_MS, Curves.Decel)
 
     private fun pressUp() = pressKTo(1f, Press.UP_MS, Press.BOUNCE)
     /** 整屏换肤淡化期间，选中块先钉在原处（否则旧帧淡出的那 280ms 会和滑走的新帧叠成双影） */
@@ -526,8 +527,8 @@ class GallerySettingsPanel @JvmOverloads constructor(
             labelPaint.color = scaledColor(Theme.palette.label, contentA)
             c.drawText(def.label, card.left + dp(PAD_H), ty, labelPaint)
 
-            // 按下某一行时整颗横条胶囊（轨道、选中片、文字）一起放大；
-            // 竖直方向夹在本行范围内，放大后不会压到上下相邻的胶囊。
+            // 按下某一行时整颗横条胶囊（轨道、选中片、文字）按分段档 1.04 一起放大；
+            // 轨道本来就上下各留 5dp，1.04 只多 0.68dp，不会压到上下相邻的胶囊，也不会被卡片裁切。
             // 不画单格按压高亮：放大的对象只有整条胶囊，不是其中的某一颗按钮。
             val pressedRow = pressIdx == i
             if (pressedRow) {

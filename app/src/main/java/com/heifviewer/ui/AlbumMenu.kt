@@ -72,13 +72,14 @@ class AlbumMenu @JvmOverloads constructor(
         setPadding(context.dpi(14f), 0, context.dpi(14f), 0)
         background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = context.dp(11f)
+            cornerRadius = context.dp(ButtonKind.LIST_ROW.radiusDp)
             setColor(Color.TRANSPARENT)
         }
         setOnClickListener { onClick() }
-        Press.attach(this, 0.96f, unclip = false)
+        // 整行菜单按钮：高 48、按压 1.02；卡片四周 6dp 内边距足够兜住放大余量
+        Press.attach(this, ButtonKind.LIST_ROW)
         layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, context.dpi(46f)
+            LinearLayout.LayoutParams.MATCH_PARENT, context.btnH(ButtonKind.LIST_ROW)
         )
     }
 
@@ -96,7 +97,7 @@ class AlbumMenu @JvmOverloads constructor(
         if (width <= 0 || height <= 0) return
         paint()
         val w = context.dialogWidth(width, compact = true).toFloat()
-        val h = (context.dpi(46f) * 3 + context.dpi(6f) * 2).toFloat()
+        val h = (context.btnH(ButtonKind.LIST_ROW) * 3 + context.dpi(6f) * 2).toFloat()
         val m = context.dp(12f)
         val topInset = if (android.os.Build.VERSION.SDK_INT >= 30)
             rootWindowInsets?.getInsets(android.view.WindowInsets.Type.statusBars())?.top ?: 0 else 0

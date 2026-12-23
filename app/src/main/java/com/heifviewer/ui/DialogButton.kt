@@ -10,17 +10,15 @@ import android.view.Gravity
 import android.widget.TextView
 
 /**
- * 弹窗 / 浮层里的标准文字按钮。
+ * 弹窗 / 浮层里的标准文字按钮（**大按钮**，规格见 [ButtonKind.LARGE]）。
  *
- * 以前每张弹窗各自 new TextView、各自写圆角背景和 Press 倍率：
- * 有的 1.2 会胀出弹窗、有的 1.06、有的干脆没有按压；改一次样式要翻 7 个文件。
- * 现在所有弹窗按钮都走这一颗：
+ * 尺寸、圆角、按压倍率全部由组件自己决定，调用方不要也不需要再手填高度：
+ * - 高度固定 50dp，圆角 25dp，字号 15sp；
+ * - 按下按 [ButtonKind.LARGE] 放大到 1.05（50 → 52.5，上限 53），回弹共用 [Press.BOUNCE]；
+ * - 父容器到 [GlassCard] 之间的裁切会由 [Press] 自动放开，卡片内边距负责兜住放大余量。
  *
- * - 样式只有几种 [Variant]：主按钮、次按钮、玻璃壳、文字按钮；
- * - 默认按压走紧凑档 [Press.CHIP_SCALE]（1.06），并关闭 `unclip`，不会把父链裁切放开；
- * - 禁用态、主题色、圆角、点击热区都在这里统一处理。
- *
- * 尺寸（宽高）由调用方用 LayoutParams 决定，按钮本身只负责外观与按压。
+ * 宽度由调用方决定：通栏用 `MATCH_PARENT`，两颗并排用 `weight = 1f`，文字按钮用
+ * `WRAP_CONTENT` + 左右 padding。高度一律不要传，组件会强制按规格测量。
  */
 class DialogButton @JvmOverloads constructor(
     context: Context,
@@ -51,7 +49,12 @@ class DialogButton @JvmOverloads constructor(
             applySkin()
         }
 
-    var cornerRadiusDp: Float = 25f
+    companion object {
+        /** 标准高度（dp）；外部写容器高度时用 [ButtonKind.LARGE] 或本常量，不要另填数字 */
+        const val HEIGHT_DP = 50f
+    }
+
+    var cornerRadiusDp: Float = ButtonKind.LARGE.radiusDp
         set(v) {
             field = v
             applySkin()
@@ -66,9 +69,19 @@ class DialogButton @JvmOverloads constructor(
         isClickable = true
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        // 弹窗按钮统一紧凑档：1.06 的胀幅在卡片内边距里，不会顶出圆角边界
-        Press.attach(this, Press.CHIP_SCALE, unclip = false)
+        minimumHeight = context.btnH(ButtonKind.LARGE)
+        // 全站弹窗按钮统一走大按钮档；unclip 会自动放开行容器、停在卡片前
+        Press.attach(this, ButtonKind.LARGE)
         applySkin()
+    }
+
+    /** 高度由组件锁死，调用方只决定宽度，永远不会再出现 44 / 46 / 48 / 50 混用 */
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val exact = android.view.View.MeasureSpec.makeMeasureSpec(
+            context.btnH(ButtonKind.LARGE),
+            android.view.View.MeasureSpec.EXACTLY
+        )
+        super.onMeasure(widthMeasureSpec, exact)
     }
 
     /** 主题切换 / 状态变化后重新刷一遍；调用方只需要调这一句 */

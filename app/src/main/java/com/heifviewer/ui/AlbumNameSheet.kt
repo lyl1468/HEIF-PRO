@@ -75,8 +75,10 @@ class AlbumNameSheet @JvmOverloads constructor(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL or Gravity.END
             setPadding(0, context.dpi(8f), context.dpi(8f), context.dpi(8f))
-            addView(cancelBtn, LinearLayout.LayoutParams(-2, context.dpi(44f)))
-            addView(okBtn, LinearLayout.LayoutParams(-2, context.dpi(44f)))
+            clipChildren = false
+            clipToPadding = false
+            addView(cancelBtn, LinearLayout.LayoutParams(-2, -2))
+            addView(okBtn, LinearLayout.LayoutParams(-2, -2))
         }
         cancelBtn.apply {
             text = "取消"

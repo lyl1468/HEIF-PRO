@@ -13,22 +13,21 @@ import java.util.WeakHashMap
 /**
  * 按压回弹：全应用所有按钮共用的一下"duang"。
  *
- * 手指按下 ⇒ 壳胀大一点（1.2），松开 ⇒ 带回弹地缩回原状。
- * 回弹用 [OvershootInterpolator]，所以落定时会略微越过 1.0 再收回来 ——
- * 就是 iOS 那种"按一下，果冻抖一下"的手感，而不是线性缩放的死板动画。
+ * 按钮的尺寸和按压倍率统一看 [ButtonKind]；按下时按对应档位从中心等比放大
+ * （小按钮 1.10、大按钮 1.05、整行 1.02、底栏 1.10、分段 1.04、芯片 1.06），
+ * 松开后用 [OvershootInterpolator] 带过冲地回到 1.0 —— 就是 iOS 那种
+ * "按一下，果冻抖一下"的手感，而不是线性缩放的死板动画。
  *
  * 只动 scaleX / scaleY，不动 alpha、不动背景：颜色归各按钮自己的状态管。
  */
 object Press {
 
-    /** 全站唯一的一组按压参数：其它自绘按钮（分段钮、弹窗动作行）也拿这几个数 */
-    // 按下是"胀一下"而不是"缩一下"：1.0 → 1.2，回到原尺寸时同样带过冲
+    /**
+     * 旧档位常量只留给非按钮的特殊控件（例如导出层的接力卡片）做兼容。
+     * 新按钮一律用 [ButtonKind]，不要再自己填倍率，见 `ButtonSpec.kt`。
+     */
     const val DOWN_SCALE = 1.2f
-
-    /** 胶囊（底栏切换条、查看器 HDR 药丸、工具胶囊）：宽度大，胀 1.1 就够，1.2 像充气 */
     const val CAPSULE_SCALE = 1.1f
-
-    /** 紧凑选项 / 缩略图 / 弹窗动作按钮：空间小，只给一点点胀缩，回弹仍保持同一套曲线 */
     const val CHIP_SCALE = 1.06f
     const val DOWN_MS = 70L
     const val UP_MS = 340L
@@ -94,6 +93,14 @@ object Press {
     fun attach(leaf: View, animated: View, downScale: Float = DOWN_SCALE, unclip: Boolean = true) =
         leaf(leaf, animated, downScale, unclip)
 
+    /** 新按钮统一入口：只传 [ButtonKind]，尺寸和倍率都由规格表决定 */
+    fun attach(v: View, kind: ButtonKind, unclip: Boolean = true) =
+        attach(v, kind.pressScale, unclip)
+
+    /** 一颗胶囊里包着多颗图标按钮时：按在叶子上，整颗胶囊按 [kind] 放大 */
+    fun attach(leaf: View, animated: View, kind: ButtonKind, unclip: Boolean = true) =
+        attach(leaf, animated, kind.pressScale, unclip)
+
     private fun leaf(leaf: View, animated: View, downScale: Float, unclip: Boolean) {
         leaf.setOnTouchListener { _, e ->
             feed(animated, e, downScale, unclip)
@@ -102,17 +109,21 @@ object Press {
     }
 
     /**
-     * 从这颗 View 往上把整条父链的裁切都放开。
+     * 从这颗 View 往上把容器裁切放开，但停在 [GlassCard] 之前。
      *
-     * 按下去要胀到 1.2，胀出去的那一圈会超出自己的 bounds；ViewGroup 默认
-     * `clipChildren=true`，超出部分直接被父容器切掉 —— 看起来就是"图标被削掉一块"。
-     * 所以凡是会胀的按钮，挂上的同时把父链全放开（只在第一次爬，之后走缓存）。
+     * 按钮放大后超出自身 bounds，行容器（LinearLayout / FrameLayout）默认
+     * `clipChildren=true` 会把它切掉，所以按钮到卡片之间的父容器必须放开裁切。
+     * 卡片本身仍保留裁切：按钮规格已经给卡片内边距留足了放大空间，卡片这一层
+     * 只负责兜底，防止异常情况下真的冲出弹窗圆角。
      */
     fun unclip(v: View) {
         if (unclipped[v] == true) return
         var p: ViewParent? = v.parent
         if (p == null) return
         while (p is ViewGroup) {
+            // 卡片自身不放开：按钮的放大余量靠卡片内边距消化，不能涨出弹窗边界
+            // （GlassCard 已设 clipToPadding=false，并在 dispatchDraw 按圆角裁剪兜底）
+            if (p is GlassCard) break
             if (p.clipChildren) p.clipChildren = false
             if (p.clipToPadding) p.clipToPadding = false
             p = p.parent

@@ -127,7 +127,8 @@ class MoveSheet @JvmOverloads constructor(
         card.isClickable = true
         card.noFocusFrame()
         card.elevation = context.dp(26f)
-        card.clipChildren = true
+        card.clipChildren = false
+        card.clipToPadding = false
         val screenW = resources.displayMetrics.widthPixels
         val w = context.dialogWidth(screenW, wide = true)
         // 高度锁死成屏高的固定比例：列表长短只影响内部滚动，卡片本身不跟着伸缩
@@ -141,17 +142,19 @@ class MoveSheet @JvmOverloads constructor(
         )
 
         // ---- 头一行：‹ ｜ 居中标题 ｜ 新建
-        // FrameLayout 才能让标题真的居中；左右按钮各自贴角，与卡片圆角共圆心：
-        // 卡片圆角 24dp，圆钮半径 20 → 内缩 4dp；胶囊半高 16 → 内缩 8dp
-        val head = FrameLayout(context)
+        // 和 ShareSheet 同一套：36dp 小按钮 + 四边 12dp 等边距，不再贴圆角做共圆心。
+        val head = FrameLayout(context).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
         backBtn.isClickable = true
         backBtn.setOnClickListener { if (cur == null) dismiss() else goUp() }
-        backBtn.iconInset(11f)
-        Press.attach(backBtn, backBtn, 0.92f, unclip = false)
+        backBtn.iconInset(9f)
+        Press.attach(backBtn, ButtonKind.SMALL)
         head.addView(
             backBtn,
-            FrameLayout.LayoutParams(context.dpi(40f), context.dpi(40f), Gravity.START or Gravity.CENTER_VERTICAL)
-                .apply { leftMargin = context.dpi(4f) }
+            FrameLayout.LayoutParams(context.btnH(ButtonKind.SMALL), context.btnH(ButtonKind.SMALL), Gravity.START or Gravity.CENTER_VERTICAL)
+                .apply { leftMargin = context.dpi(12f) }
         )
         title.gravity = Gravity.CENTER
         title.includeFontPadding = false
@@ -159,22 +162,23 @@ class MoveSheet @JvmOverloads constructor(
         title.ellipsize = TextUtils.TruncateAt.MIDDLE
         head.addView(
             title,
-            FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, context.dpi(40f), Gravity.CENTER_VERTICAL)
+            FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, context.btnH(ButtonKind.SMALL), Gravity.CENTER_VERTICAL)
                 .apply {
                     leftMargin = context.dpi(80f)
                     rightMargin = context.dpi(80f)
                 }
         )
         newBtn.isClickable = true
+        newBtn.minimumWidth = context.dpi(64f)
         newBtn.setPadding(context.dpi(14f), 0, context.dpi(14f), 0)
         newBtn.setOnClickListener { askNewFolder() }
-        Press.attach(newBtn, newBtn, 0.92f, unclip = false)
+        Press.attach(newBtn, ButtonKind.SMALL)
         head.addView(
             newBtn,
-            FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, context.dpi(32f), Gravity.END or Gravity.CENTER_VERTICAL)
-                .apply { rightMargin = context.dpi(8f) }
+            FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, context.btnH(ButtonKind.SMALL), Gravity.END or Gravity.CENTER_VERTICAL)
+                .apply { rightMargin = context.dpi(12f) }
         )
-        card.addView(head, LinearLayout.LayoutParams(-1, context.dpi(48f)))
+        card.addView(head, LinearLayout.LayoutParams(-1, context.dpi(12f + ButtonKind.SMALL.heightDp + 12f)))
 
         crumbRow.orientation = LinearLayout.HORIZONTAL
         crumbRow.gravity = Gravity.CENTER_VERTICAL
@@ -199,11 +203,13 @@ class MoveSheet @JvmOverloads constructor(
         // 高度写死一行 + 1px 线：它是钉在列表下面的，不能跟着列表一起被压
         card.addView(allBlock, LinearLayout.LayoutParams(-1, context.dpi(51f)))
 
-        // ---- 底部两颗：移动到此处 / 复制到此处
+        // ---- 底部两颗：移动到此处 / 复制到此处（统一 50dp 大按钮，高度由组件锁死）
         val foot = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(context.dpi(14f), context.dpi(12f), context.dpi(14f), context.dpi(14f))
+            clipChildren = false
+            clipToPadding = false
         }
         moveBtn.text = "移动到这里"
         copyBtn.text = "复制到这里"
@@ -214,11 +220,11 @@ class MoveSheet @JvmOverloads constructor(
         // 左边复制、右边移动（移动是主操作，落在拇指更好够的右侧）
         foot.addView(
             copyBtn,
-            LinearLayout.LayoutParams(0, context.dpi(46f), 1f).apply { rightMargin = context.dpi(8f) }
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = context.dpi(8f) }
         )
         foot.addView(
             moveBtn,
-            LinearLayout.LayoutParams(0, context.dpi(46f), 1f).apply { leftMargin = context.dpi(8f) }
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = context.dpi(8f) }
         )
         card.addView(foot, LinearLayout.LayoutParams(-1, -2))
 
@@ -231,7 +237,8 @@ class MoveSheet @JvmOverloads constructor(
         newCard.visibility = GONE
         newDim.elevation = context.dp(28f)
         newCard.elevation = context.dp(30f)
-        newCard.clipChildren = true
+        newCard.clipChildren = false
+            newCard.clipToPadding = false
         newCard.isClickable = true
         val nw = context.dialogWidth(screenW)
         addView(newCard, LayoutParams(nw, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
@@ -687,6 +694,8 @@ class MoveSheet @JvmOverloads constructor(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL or Gravity.END
             setPadding(0, context.dpi(8f), context.dpi(8f), context.dpi(8f))
+            clipChildren = false
+            clipToPadding = false
         }
         val cancel = DialogButton(context).apply {
             text = "取消"
@@ -702,8 +711,8 @@ class MoveSheet @JvmOverloads constructor(
             setPadding(context.dpi(16f), 0, context.dpi(16f), 0)
             setOnClickListener { commitNew() }
         }
-        bar.addView(cancel, LinearLayout.LayoutParams(-2, context.dpi(44f)))
-        bar.addView(ok, LinearLayout.LayoutParams(-2, context.dpi(44f)))
+        bar.addView(cancel, LinearLayout.LayoutParams(-2, -2))
+        bar.addView(ok, LinearLayout.LayoutParams(-2, -2))
         newCard.addView(bar, LinearLayout.LayoutParams(-1, -2))
     }
 

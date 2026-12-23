@@ -31,8 +31,8 @@ import java.io.File
  * 「分享与整理」—— 一个小型文件管理器。
  *
  * 顶层：精选集文件夹 + 「其他文件夹…」；点文件夹进入目录，顶部面包屑可跳回任意上级，
- * 右上角「新建」只在进入目录后可用；底部是复制 / 移动 / 导出（导出当前目录即目标）。
- * 所有按钮沿用全站 Press 的 Q 弹按压手感。
+ * 右上角「新建」只在进入目录后可用；底部上排是复制 / 导出（普通灰底），下排是移动（蓝色通栏），导出当前目录即目标。
+ * 所有按钮统一从 [ButtonKind] 取尺寸与按压档，沿用 [Press] 的 Q 弹手感。
  */
 class ShareSheet @JvmOverloads constructor(
     context: Context,
@@ -105,7 +105,8 @@ class ShareSheet @JvmOverloads constructor(
         card.isClickable = true
         card.noFocusFrame()
         card.elevation = context.dp(26f)
-        card.clipChildren = true
+        card.clipChildren = false
+        card.clipToPadding = false
         val screenW = resources.displayMetrics.widthPixels
         val screenH = resources.displayMetrics.heightPixels
         val w = context.dialogWidth(screenW, wide = true)
@@ -119,15 +120,20 @@ class ShareSheet @JvmOverloads constructor(
         )
 
         // ---- 顶栏：左关闭/返回 ｜ 居中标题 ｜ 右「新建」胶囊
-        val header = FrameLayout(context)
+        // 关闭 / 新建统一 36dp 小按钮，四边各留 12dp：不再和卡片圆角共圆心，也不靠边。
+        // 头部高 60 = 36 按钮 + 上下各 12，按压放大到 39.6 仍完整留在头部内。
+        val header = FrameLayout(context).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
         backBtn.isClickable = true
         backBtn.setOnClickListener { handleBack() }
-        backBtn.iconInset(11f)
-        Press.attach(backBtn, backBtn, 0.92f, unclip = false)
+        backBtn.iconInset(9f)
+        Press.attach(backBtn, ButtonKind.SMALL)
         header.addView(
             backBtn,
-            FrameLayout.LayoutParams(context.dpi(40f), context.dpi(40f), Gravity.START or Gravity.CENTER_VERTICAL)
-                .apply { leftMargin = context.dpi(4f) }
+            FrameLayout.LayoutParams(context.btnH(ButtonKind.SMALL), context.btnH(ButtonKind.SMALL), Gravity.START or Gravity.CENTER_VERTICAL)
+                .apply { leftMargin = context.dpi(12f) }
         )
 
         title.gravity = Gravity.CENTER
@@ -138,7 +144,7 @@ class ShareSheet @JvmOverloads constructor(
         title.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         header.addView(
             title,
-            FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, context.dpi(40f), Gravity.CENTER_VERTICAL)
+            FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, context.btnH(ButtonKind.SMALL), Gravity.CENTER_VERTICAL)
                 .apply {
                     leftMargin = context.dpi(80f)
                     rightMargin = context.dpi(80f)
@@ -149,18 +155,19 @@ class ShareSheet @JvmOverloads constructor(
         newBtn.gravity = Gravity.CENTER
         newBtn.includeFontPadding = false
         newBtn.maxLines = 1
+        newBtn.minWidth = context.dpi(64f)
         newBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         newBtn.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        newBtn.setPadding(context.dpi(13f), 0, context.dpi(13f), 0)
+        newBtn.setPadding(context.dpi(14f), 0, context.dpi(14f), 0)
         newBtn.isClickable = true
         newBtn.setOnClickListener { askNewFolder() }
-        Press.attach(newBtn, newBtn, 0.92f, unclip = false)
+        Press.attach(newBtn, ButtonKind.SMALL)
         header.addView(
             newBtn,
-            FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, context.dpi(40f), Gravity.END or Gravity.CENTER_VERTICAL)
-                .apply { rightMargin = context.dpi(4f) }
+            FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, context.btnH(ButtonKind.SMALL), Gravity.END or Gravity.CENTER_VERTICAL)
+                .apply { rightMargin = context.dpi(12f) }
         )
-        card.addView(header, LinearLayout.LayoutParams(-1, context.dpi(48f)))
+        card.addView(header, LinearLayout.LayoutParams(-1, context.dpi(12f + ButtonKind.SMALL.heightDp + 12f)))
 
         // ---- 面包屑：单行横向滚动，长路径默认滚到最右，左侧淡出提示还能回滑
         crumbBox.visibility = GONE
@@ -239,14 +246,15 @@ class ShareSheet @JvmOverloads constructor(
         shareRow.addView(shareChev, LinearLayout.LayoutParams(context.dpi(13f), context.dpi(13f)))
         card.addView(shareRow, LinearLayout.LayoutParams(-1, context.dpi(ROW_H)))
 
-        // ---- 底部：复制 | 移动（蓝）  下面单独一整排：导出 JPG / HDR
+        // ---- 底部：上排「复制 / 导出 JPG / HDR」（普通灰底并排），下排「移动」通栏蓝底
         foot.orientation = LinearLayout.VERTICAL
         foot.setPadding(context.dpi(14f), context.dpi(4f), context.dpi(14f), context.dpi(16f))
+        foot.clipChildren = false
+        foot.clipToPadding = false
         val actionRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            // 按钮按压走紧凑档 1.06，行高恰好等于按钮高度：行本身放开裁切，
-            // 但外层 foot 的内边距足以兜住胀出来的那一圈，不会冲出弹窗
+            // 按钮放大到 1.05 的余量由 foot 的 14dp 内边距和 8dp 中缝兜住
             clipChildren = false
             clipToPadding = false
         }
@@ -259,18 +267,19 @@ class ShareSheet @JvmOverloads constructor(
         copyBtn.setOnClickListener { fire(Action.COPY) }
         moveBtn.setOnClickListener { fire(Action.MOVE) }
         exportBtn.setOnClickListener { fire(Action.EXPORT) }
+        // 高度由 DialogButton 自己锁死 50dp，这里只决定宽度；不要再传高度
         actionRow.addView(
             copyBtn,
-            LinearLayout.LayoutParams(0, context.dpi(46f), 1f).apply { rightMargin = context.dpi(4f) }
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = context.dpi(4f) }
         )
         actionRow.addView(
-            moveBtn,
-            LinearLayout.LayoutParams(0, context.dpi(46f), 1f).apply { leftMargin = context.dpi(4f) }
-        )
-        foot.addView(actionRow, LinearLayout.LayoutParams(-1, context.dpi(46f)))
-        foot.addView(
             exportBtn,
-            LinearLayout.LayoutParams(-1, context.dpi(46f)).apply { topMargin = context.dpi(10f) }
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = context.dpi(4f) }
+        )
+        foot.addView(actionRow, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        foot.addView(
+            moveBtn,
+            LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = context.dpi(10f) }
         )
         card.addView(foot, LinearLayout.LayoutParams(-1, -2))
 
@@ -284,7 +293,8 @@ class ShareSheet @JvmOverloads constructor(
         newCard.isClickable = true
         newDim.elevation = context.dp(28f)
         newCard.elevation = context.dp(30f)
-        newCard.clipChildren = true
+        newCard.clipChildren = false
+        newCard.clipToPadding = false
         val nw = context.dialogWidth(screenW)
         addView(newCard, LayoutParams(nw, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
     }
@@ -427,7 +437,7 @@ class ShareSheet @JvmOverloads constructor(
         newBtn.isEnabled = on
         newBtn.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = context.dp(20f)
+            cornerRadius = context.dp(ButtonKind.SMALL.radiusDp)
             setColor(p.cell)
         }
         newBtn.setTextColor(if (on) p.accent else p.textFaint)
@@ -875,6 +885,8 @@ class ShareSheet @JvmOverloads constructor(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL or Gravity.END
             setPadding(0, context.dpi(8f), context.dpi(8f), context.dpi(8f))
+            clipChildren = false
+            clipToPadding = false
         }
         val cancel = DialogButton(context).apply {
             text = "取消"
@@ -890,8 +902,8 @@ class ShareSheet @JvmOverloads constructor(
             setPadding(context.dpi(16f), 0, context.dpi(16f), 0)
             setOnClickListener { commitNew() }
         }
-        bar.addView(cancel, LinearLayout.LayoutParams(-2, context.dpi(44f)))
-        bar.addView(ok, LinearLayout.LayoutParams(-2, context.dpi(44f)))
+        bar.addView(cancel, LinearLayout.LayoutParams(-2, -2))
+        bar.addView(ok, LinearLayout.LayoutParams(-2, -2))
         newCard.addView(bar, LinearLayout.LayoutParams(-1, -2))
     }
 

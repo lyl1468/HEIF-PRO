@@ -199,9 +199,9 @@ class FolderDialog(
             }
 
             private const val W = 280f          // 卡片宽 dp（窄屏按 屏宽-48 收）
-            private const val H = 336f          // 卡片高 dp（内容 + 三行按钮）
+            private val BTN_H = ButtonKind.LIST_ROW.heightDp
+            private val H = 180f + BTN_H * 3f // 卡片高 dp（内容 + 三行按钮）
             private const val RADIUS = Material.RADIUS_DIALOG
-            private const val BTN_H = 52f
         }
 
         private val d = resources.displayMetrics.density
@@ -282,9 +282,8 @@ class FolderDialog(
         private var pressed = 0
 
         /**
-         * 动作行按下时那一下"果冻"：和全站 [Press] 同一组参数（0.92 / 90ms Decel，回 1.0 / 380ms 回弹）。
-         * 缩的是**这一行的字**，不是整行底色 —— 全宽的底色缩 8% 会在卡里留下一块悬空的灰砖。
-         * 底色照旧整行压暗（iOS alert 就是压暗），字负责抖那一下。
+         * 整行动作按下：底色整行压暗，中间图文按 [ButtonKind.LIST_ROW] 放大 1.02。
+         * 只放大这一行的内容、不放大整行底色，避免贴边的底色涨出卡片被裁切。
          */
         private var pressK = 1f
         private var pressAnim: android.animation.ValueAnimator? = null
@@ -303,11 +302,8 @@ class FolderDialog(
             pressAnim = anim
         }
 
-        // 弹窗里的三个动作行按用户的意见**不缩放**：只有整行底色压暗一档。
-        // 保留这两个空实现，是为了让 touch 逻辑里的调用点不用跟着改。
-        private fun pressDown() {}
-
-        private fun pressUp() {}
+        private fun pressDown() = pressKTo(ButtonKind.LIST_ROW.pressScale, Press.DOWN_MS, Curves.Decel)
+        private fun pressUp() = pressKTo(1f, Press.UP_MS, Press.BOUNCE)
         private var downX = 0f
         private var downY = 0f
 
@@ -519,7 +515,7 @@ class FolderDialog(
             metaPaint.color = scaled(Theme.palette.textAux, a)
             center(metaPaint, "共 $count 张 HEIF（含子文件夹）", card.centerX(), metaRect, c)
 
-            // ---- 按钮行：按下整段压暗 + 0.98 微缩，给一档确认感
+            // ---- 按钮行：按下整段压暗，中间图文按整行档 1.02 放大
             if (pressed != 0) {
                 val b = when (pressed) {
                     1 -> btnReload

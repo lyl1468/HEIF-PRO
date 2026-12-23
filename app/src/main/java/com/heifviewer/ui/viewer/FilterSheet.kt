@@ -22,6 +22,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.heifviewer.R
+import com.heifviewer.ui.ButtonKind
 import com.heifviewer.ui.GlassButton
 import com.heifviewer.ui.Press
 import com.heifviewer.ui.Theme
@@ -131,7 +132,7 @@ class FilterSheet @JvmOverloads constructor(
         closeBtn.setPadding(context.dpi(8f), context.dpi(8f), context.dpi(8f), context.dpi(8f))
         closeBtn.contentDescription = "返回"
         closeBtn.setOnClickListener { if (visibility == VISIBLE && confirmSheet == null) onCancel?.invoke() }
-        Press.attach(closeBtn)
+        Press.attach(closeBtn, ButtonKind.SMALL)
         topBar.addView(closeBtn, LayoutParams(context.dpi(36f), context.dpi(36f), Gravity.START or Gravity.CENTER_VERTICAL).apply {
             leftMargin = context.dpi(16f)
         })
@@ -150,14 +151,14 @@ class FilterSheet @JvmOverloads constructor(
         doneBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         doneBtn.typeface = tfMedium
         doneBtn.setTextColor(Color.WHITE)
-        doneBtn.minWidth = context.dpi(62f)
+        doneBtn.minWidth = context.dpi(64f)
         doneBtn.setPadding(context.dpi(14f), 0, context.dpi(14f), 0)
         doneBtn.background = GradientDrawable().apply {
             cornerRadius = context.dp(18f)
             setColor(Theme.palette.accent)
         }
         doneBtn.setOnClickListener { if (visibility == VISIBLE && confirmSheet == null) onDone?.invoke() }
-        Press.attach(doneBtn)
+        Press.attach(doneBtn, ButtonKind.SMALL)
         topBar.addView(doneBtn, LayoutParams(LayoutParams.WRAP_CONTENT, context.dpi(36f), Gravity.END or Gravity.CENTER_VERTICAL).apply {
             rightMargin = context.dpi(16f)
         })

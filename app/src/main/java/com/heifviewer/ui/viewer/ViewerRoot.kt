@@ -461,8 +461,8 @@ class ViewerRoot @JvmOverloads constructor(
             // 落在照片上：按钮起播的那一份先收（落在药丸上不算，那颗药丸自己会派发）
             if (!chipPressed && !liveChipPressed) host?.onPhotoTouchDown()
         }
-        if (chipPressed) chip?.let { com.heifviewer.ui.Press.feed(it, ev, com.heifviewer.ui.Press.CAPSULE_SCALE) }
-        if (liveChipPressed) liveChip?.let { com.heifviewer.ui.Press.feed(it, ev, com.heifviewer.ui.Press.CAPSULE_SCALE) }
+        if (chipPressed) chip?.let { com.heifviewer.ui.Press.feed(it, ev, com.heifviewer.ui.ButtonKind.SMALL.pressScale) }
+        if (liveChipPressed) liveChip?.let { com.heifviewer.ui.Press.feed(it, ev, com.heifviewer.ui.ButtonKind.SMALL.pressScale) }
         if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
             cancelLivePressTimer()
             cancelCopyPress()

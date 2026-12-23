@@ -57,8 +57,8 @@ class ModeSwitchBar @JvmOverloads constructor(
         private const val GAP = 3f
         private const val LABEL = 9.5f
         private const val EDGE_MARGIN = 16f
-        /** 这颗胶囊自己的按压倍率：比全站的 1.2 轻一档 */
-        private const val PRESS_SCALE = 1.1f
+        /** 这颗胶囊自己的按压倍率：统一走底栏档 [ButtonKind.BOTTOM_NAV]（1.10） */
+        private val PRESS_SCALE = ButtonKind.BOTTOM_NAV.pressScale
     }
 
     private val density = resources.displayMetrics.density

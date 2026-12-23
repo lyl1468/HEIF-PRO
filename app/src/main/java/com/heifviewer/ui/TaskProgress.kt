@@ -74,7 +74,8 @@ class TaskProgress @JvmOverloads constructor(
         card.isClickable = true
         card.noFocusFrame()
         card.elevation = context.dp(30f)
-        card.clipChildren = true
+        card.clipChildren = false
+        card.clipToPadding = false
         card.setPadding(context.dpi(24f), context.dpi(20f), context.dpi(24f), context.dpi(20f))
         val screenW = resources.displayMetrics.widthPixels
         val w = context.dialogWidth(screenW, wide = true)
@@ -145,7 +146,7 @@ class TaskProgress @JvmOverloads constructor(
         }
         card.addView(
             cancelBtn,
-            LinearLayout.LayoutParams(-1, context.dpi(46f)).apply { topMargin = context.dpi(16f) }
+            LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = context.dpi(16f) }
         )
     }
 

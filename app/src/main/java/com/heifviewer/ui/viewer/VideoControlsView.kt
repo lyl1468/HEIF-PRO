@@ -127,7 +127,8 @@ class VideoControlsView(context: Context) : FrameLayout(context) {
             isClickable = true
             isFocusable = true
             setOnClickListener { onClick() }
-            com.heifviewer.ui.Press.attach(this, com.heifviewer.ui.Press.DOWN_SCALE)
+            // 40dp 图标钮放进 48dp 播放胶囊：统一走小按钮档 1.10，放大后 44dp 仍在胶囊内
+            com.heifviewer.ui.Press.attach(this, com.heifviewer.ui.ButtonKind.SMALL)
         }
 
     /** 只有一条播放胶囊：播放/暂停 + 进度条 + 静音，复用普通照片的顶栏和底栏 */

@@ -119,9 +119,8 @@ class DeleteSheet @JvmOverloads constructor(
             if (countdownLeft > 0 || !confirm.isEnabled) return@setOnClickListener
             onConfirm?.invoke()
         }
-        val h = dp(50f).toInt()
-        row.addView(cancel, LinearLayout.LayoutParams(0, h, 1f))
-        row.addView(confirm, LinearLayout.LayoutParams(0, h, 1f).apply { marginStart = dp(12f).toInt() })
+        row.addView(cancel, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(confirm, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(12f).toInt() })
         card.addView(
             row,
             LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)

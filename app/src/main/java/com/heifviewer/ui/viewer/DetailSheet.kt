@@ -1,5 +1,6 @@
 package com.heifviewer.ui.viewer
 
+import com.heifviewer.ui.ButtonKind
 import com.heifviewer.ui.Chip
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -266,7 +267,8 @@ class DetailSheet @JvmOverloads constructor(
                 }
                 contentDescription = "打开所在位置"
             }
-            Press.attach(openDir, 1.15f)
+            // 26dp 内联小圆钮：按紧凑芯片档 1.06，放大后四周仍留在正文内边距里
+            Press.attach(openDir, ButtonKind.CHIP)
             val subRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -309,7 +311,7 @@ class DetailSheet @JvmOverloads constructor(
                 }
                 contentDescription = "收藏"
             }
-            Press.attach(fav)
+            Press.attach(fav, ButtonKind.SMALL)
             val texts = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f).also {

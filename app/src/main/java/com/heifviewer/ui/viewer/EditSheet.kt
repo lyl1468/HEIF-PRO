@@ -43,6 +43,7 @@ import android.widget.OverScroller
 import android.widget.TextView
 import android.widget.Toast
 import com.heifviewer.R
+import com.heifviewer.ui.ButtonKind
 import com.heifviewer.ui.Curves
 import com.heifviewer.ui.Frost
 import com.heifviewer.ui.GlassButton
@@ -50,6 +51,7 @@ import com.heifviewer.ui.GlassShell
 import com.heifviewer.ui.Material
 import com.heifviewer.ui.Press
 import com.heifviewer.ui.Theme
+import com.heifviewer.ui.btnH
 import com.heifviewer.ui.dp
 import com.heifviewer.ui.dpi
 import java.util.concurrent.Executors
@@ -342,7 +344,7 @@ class EditSheet @JvmOverloads constructor(
         closeBtn.contentDescription = "关闭"
         closeBtn.setOnClickListener { if (visibility == VISIBLE && confirmSheet == null && exportSheet == null) onCancel?.invoke() }
         prepareGlass(closeBtn)
-        Press.attach(closeBtn, Press.DOWN_SCALE)
+        Press.attach(closeBtn, ButtonKind.SMALL)
         topBar.addView(closeBtn, LayoutParams(context.dpi(36f), context.dpi(36f), Gravity.START or Gravity.CENTER_VERTICAL).apply {
             leftMargin = context.dpi(16f)
         })
@@ -357,13 +359,13 @@ class EditSheet @JvmOverloads constructor(
 
         doneBtn.text = "导出"
         doneBtn.labelColor = Color.WHITE
-        doneBtn.minimumWidth = context.dpi(62f)
+        doneBtn.minimumWidth = context.dpi(64f)
         doneBtn.setPadding(context.dpi(14f), 0, context.dpi(14f), 0)
         prepareGlass(doneBtn, primary = true)
         doneBtn.setOnClickListener {
             if (visibility == VISIBLE && confirmSheet == null && exportSheet == null && canExport()) showExportOptions()
         }
-        Press.attach(doneBtn, Press.DOWN_SCALE)
+        Press.attach(doneBtn, ButtonKind.SMALL)
 
         // 滤镜页右上角「按住看原图」：与三路 / 裁剪顶部按钮同尺寸、同位置
         // 按住看原图：纯图标玻璃按钮，按住切原图，松手回到当前滤镜
@@ -374,7 +376,7 @@ class EditSheet @JvmOverloads constructor(
         compareBtn.contentDescription = "按住查看原图"
         prepareGlass(compareBtn)
         compareBtn.setOnTouchListener { _, ev ->
-            Press.feed(compareBtn, ev, Press.DOWN_SCALE)
+            Press.feed(compareBtn, ev, ButtonKind.SMALL.pressScale)
             when (ev.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
                     if (compareActive()) {
@@ -510,7 +512,7 @@ class EditSheet @JvmOverloads constructor(
             btn.isClickable = true
             btn.contentDescription = desc
             prepareGlass(btn)
-            Press.attach(btn, Press.DOWN_SCALE)
+            Press.attach(btn, ButtonKind.SMALL)
         }
 
         // 左：重置
@@ -536,8 +538,8 @@ class EditSheet @JvmOverloads constructor(
         }
         centerPill.addView(flip, LinearLayout.LayoutParams(context.dpi(34f), context.dpi(34f)))
         centerPill.addView(rotate, LinearLayout.LayoutParams(context.dpi(34f), context.dpi(34f)))
-        Press.attach(flip, centerPill, Press.CAPSULE_SCALE)
-        Press.attach(rotate, centerPill, Press.CAPSULE_SCALE)
+        Press.attach(flip, centerPill, ButtonKind.SMALL)
+        Press.attach(rotate, centerPill, ButtonKind.SMALL)
         cropToolsRow.addView(centerPill, LayoutParams(LayoutParams.WRAP_CONTENT, context.dpi(36f), Gravity.CENTER))
 
         // 右：比例
@@ -569,14 +571,14 @@ class EditSheet @JvmOverloads constructor(
             }
             val iv = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
             btn.addView(iv, LayoutParams(context.dpi(26f), context.dpi(26f), Gravity.CENTER))
-            Press.attach(btn, Press.CAPSULE_SCALE)
-            orientRow.addView(btn, LinearLayout.LayoutParams(context.dpi(52f), context.dpi(38f)).apply {
+            Press.attach(btn, ButtonKind.SMALL)
+            orientRow.addView(btn, LinearLayout.LayoutParams(context.dpi(52f), context.btnH(ButtonKind.SMALL)).apply {
                 leftMargin = context.dpi(4f); rightMargin = context.dpi(4f)
             })
             aspectOrientButtons.add(iv)
             aspectOrientTiles.add(btn)
         }
-        aspectPanel.addView(orientRow, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, context.dpi(38f)))
+        aspectPanel.addView(orientRow, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, context.btnH(ButtonKind.SMALL)))
 
         // 第二行：只显示当前方向（横 / 纵）的比例，绝不把横纵数字混排
         val chipStyle = { tv: TextView ->
@@ -596,7 +598,7 @@ class EditSheet @JvmOverloads constructor(
                     closeAspectPanel(animated = true)
                     haptic()
                 }
-                Press.attach(this, Press.CHIP_SCALE, unclip = false)
+                Press.attach(this, ButtonKind.CHIP)
             }
             row.addView(tv, LinearLayout.LayoutParams(width, context.dpi(36f)).apply {
                 leftMargin = marginH; rightMargin = marginH
@@ -709,7 +711,8 @@ class EditSheet @JvmOverloads constructor(
             val b = CropToolButton(tool.iconRes, tool.desc)
             b.contentDescription = tool.desc
             b.setOnClickListener { selectCropTool(tool) }
-            Press.attach(b)
+            // 44dp 圆形工具钮：按紧凑芯片档 1.06（放大后约 46.6），不跟顶栏 36dp 档混用
+            Press.attach(b, ButtonKind.CHIP)
             cropSubRow.addView(b, FrameLayout.LayoutParams(ringPx, ringPx, Gravity.CENTER))
             toolButtons.add(b)
         }
@@ -774,7 +777,7 @@ class EditSheet @JvmOverloads constructor(
             btn.isClickable = true
             btn.contentDescription = desc
             prepareGlass(btn)
-            Press.attach(btn, Press.DOWN_SCALE)
+            Press.attach(btn, ButtonKind.SMALL)
         }
         styleToneAction(toneResetBtn, R.drawable.ic_reset, "重置当前影调")
         toneResetBtn.setOnClickListener {
@@ -786,7 +789,7 @@ class EditSheet @JvmOverloads constructor(
         // 半黑半白的方形原图图标本身比较满，再收一点点，和旁边的重置图标视觉大小更协调
         toneCompareBtn.iconInset(8.5f)
         toneCompareBtn.setOnTouchListener { _, ev ->
-            Press.feed(toneCompareBtn, ev, Press.DOWN_SCALE)
+            Press.feed(toneCompareBtn, ev, ButtonKind.SMALL.pressScale)
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     if (compareActive()) {
@@ -854,7 +857,7 @@ class EditSheet @JvmOverloads constructor(
         setupTab(tabHigh, R.drawable.ic_tone_highlight, "高光") { switchTab(EditTab.HIGHLIGHT) }
         val allTabs = listOf(tabFilter, tabCrop, tabShadow, tabMid, tabHigh)
         for (t in allTabs) {
-            Press.attach(t, modeBar, Press.CAPSULE_SCALE)
+            Press.attach(t, modeBar, ButtonKind.BOTTOM_NAV)
             modeBar.addView(t, LinearLayout.LayoutParams(context.dpi(50f), context.dpi(50f)))
         }
         bottomPanel.addView(modeBar, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, context.dpi(54f)).apply {
@@ -1489,8 +1492,8 @@ class EditSheet @JvmOverloads constructor(
         chipWrap.setOnClickListener { box.performClick() }
         // 触摸实际落在可点击的缩略图 img 或整颗 chipWrap 上：按压必须挂在它们身上，
         // 挂在不可点击的 box / label 上不会收到手势，整颗滤镜芯片就没有 Q 弹反馈。
-        Press.attach(img, chipWrap, Press.CHIP_SCALE, unclip = false)
-        Press.attach(chipWrap, chipWrap, Press.CHIP_SCALE, unclip = false)
+        Press.attach(img, chipWrap, ButtonKind.CHIP, unclip = false)
+        Press.attach(chipWrap, chipWrap, ButtonKind.CHIP, unclip = false)
         chipViews.add(chip)
         return chip
     }

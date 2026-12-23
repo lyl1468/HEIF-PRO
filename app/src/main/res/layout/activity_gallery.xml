@@ -221,7 +221,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
                 android:layout_gravity="end|center_vertical"
-                android:minWidth="62dp"
+                android:minWidth="64dp"
                 android:paddingStart="14dp"
                 android:paddingEnd="14dp" />
 

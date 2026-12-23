@@ -90,7 +90,7 @@ class TrashSwitchBar @JvmOverloads constructor(
 
     /** 按下时整颗圆钮跟着压一下，和胶囊、顶栏、查看器里的按钮同一种手感 */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        Press.feed(this, ev)
+        Press.feed(this, ev, ButtonKind.BOTTOM_NAV.pressScale)
         return super.dispatchTouchEvent(ev)
     }
 

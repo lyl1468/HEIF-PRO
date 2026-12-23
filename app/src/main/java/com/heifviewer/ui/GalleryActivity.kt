@@ -220,7 +220,6 @@ class GalleryActivity : Activity() {
         grid = findViewById(R.id.gallery)
         albumsView = findViewById(R.id.albums)
         hint = findViewById(R.id.hint)
-        Press.attach(hint)
         empty = findViewById(R.id.empty)
         emptyIcon = findViewById(R.id.empty_icon)
         emptySpinner = findViewById(R.id.empty_spinner)
@@ -308,11 +307,13 @@ class GalleryActivity : Activity() {
                 )
             )
         }
-        // 一颗不落：顶栏几颗 + 底部四颗，全挂同一层"按下去果冻抖一下"的反馈
-        listOf(
-            settingsBtn, selectBtn, selectAllBtn, closeSelBtn, backBtn,
-            toolShare, toolDelete, toolFav, toolFavRound
-        ).forEach { Press.attach(it) }
+        // 一颗不落：顶栏按 36dp 小按钮档，底部圆钮 / 工具胶囊按 48dp 底栏档
+        listOf(settingsBtn, selectBtn, selectAllBtn, closeSelBtn, backBtn).forEach {
+            Press.attach(it, ButtonKind.SMALL)
+        }
+        listOf(toolShare, toolDelete, toolFav, toolFavRound).forEach {
+            Press.attach(it, ButtonKind.BOTTOM_NAV)
+        }
         // 排布：左圆贴左 16dp · 中间胶囊居中 · 右圆贴右 16dp。
         // 两侧留白一样宽，中间那段 weight 才是真的居中。
         val side = dp(48f).toInt()
@@ -545,8 +546,10 @@ class GalleryActivity : Activity() {
 
         val pick = findViewById<TextView>(R.id.pick)
         pick.setOnClickListener { pickFolder() }
-        // 空相册页那颗「选择文件夹」是普通文字钮，同样挂一层按压回弹
-        Press.attach(pick)
+        // 空相册页「选择文件夹」统一成 50dp 大按钮，与弹窗主操作同一档
+        pick.gravity = android.view.Gravity.CENTER
+        pick.minHeight = btnH(ButtonKind.LARGE)
+        Press.attach(pick, ButtonKind.LARGE)
         settingsBtn.setOnClickListener { togglePanel() }
 
         panel.onThumbMode = { m ->
