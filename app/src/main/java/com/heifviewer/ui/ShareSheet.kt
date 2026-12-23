@@ -31,7 +31,7 @@ import java.io.File
  * 「分享与整理」—— 一个小型文件管理器。
  *
  * 顶层：精选集文件夹 + 「其他文件夹…」；点文件夹进入目录，顶部面包屑可跳回任意上级，
- * 右上角「新建」只在进入目录后可用；底部上排是复制 / 导出（普通灰底），下排是移动（蓝色通栏），导出当前目录即目标。
+ * 右上角「新建」只在进入目录后可用；底部上排是复制 / 导出，下排是移动，按钮皮肤与删除弹窗一致：玻璃胶囊、移动蓝字强调，导出当前目录即目标。
  * 所有按钮统一从 [ButtonKind] 取尺寸与按压档，沿用 [Press] 的 Q 弹手感。
  */
 class ShareSheet @JvmOverloads constructor(
@@ -246,7 +246,7 @@ class ShareSheet @JvmOverloads constructor(
         shareRow.addView(shareChev, LinearLayout.LayoutParams(context.dpi(13f), context.dpi(13f)))
         card.addView(shareRow, LinearLayout.LayoutParams(-1, context.dpi(ROW_H)))
 
-        // ---- 底部：上排「复制 / 导出 JPG / HDR」（普通灰底并排），下排「移动」通栏蓝底
+        // ---- 底部：上排「复制 / 导出 JPG / HDR」，下排「移动」通栏；样式与删除弹窗一致（玻璃胶囊），移动用蓝字强调
         foot.orientation = LinearLayout.VERTICAL
         foot.setPadding(context.dpi(14f), context.dpi(4f), context.dpi(14f), context.dpi(16f))
         foot.clipChildren = false
@@ -427,7 +427,12 @@ class ShareSheet @JvmOverloads constructor(
     }
 
     private fun paintButton(b: DialogButton) {
-        b.variant = if (b === moveBtn) DialogButton.Variant.PRIMARY else DialogButton.Variant.SECONDARY
+        val p = Theme.palette
+        // 和删除确认弹窗保持同一套操作按钮皮肤：玻璃胶囊 + 文字着色；
+        // 移动仍是主操作，用蓝色文字强调，复制 / 导出用主字色
+        b.textTint = if (b === moveBtn) p.accent else p.textBright
+        b.variant = DialogButton.Variant.GLASS
+        b.alpha = if (b.isEnabled) 1f else 0.35f
         b.applySkin()
     }
 

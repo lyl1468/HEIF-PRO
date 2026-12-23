@@ -345,9 +345,12 @@ class MoveSheet @JvmOverloads constructor(
         paintButton(copyBtn)
     }
 
-    /** 移动是这一屏唯一的主按钮（蓝），复制退成同底色的次要按钮 */
+    /** 操作按钮与删除确认弹窗一致：玻璃胶囊；移动用蓝字强调，复制用主字色 */
     private fun paintButton(b: DialogButton) {
-        b.variant = if (b === moveBtn) DialogButton.Variant.PRIMARY else DialogButton.Variant.SECONDARY
+        val p = Theme.palette
+        b.textTint = if (b === moveBtn) p.accent else p.textBright
+        b.variant = DialogButton.Variant.GLASS
+        b.alpha = if (b.isEnabled) 1f else 0.35f
         b.applySkin()
     }
 
