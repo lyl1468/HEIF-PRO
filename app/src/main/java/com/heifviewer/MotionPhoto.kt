@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -249,6 +250,232 @@ object MotionPhoto {
         }
         return out
     }
+
+
+    // ------------------------------------------------------------------ 苹果实况 MOV 重封装
+
+    /**
+     * 苹果相机直出的同名 .mov 有些开头没有 ftyp，moov 里还塞了多个 QuickTime 元数据轨
+     * （mebx）和 trak 级别 meta，ColorOS / 原生 MPEG4Extractor 识别不了整段文件，
+     * MediaPlayer 在 prepare 阶段直接报错 (1, -2147483648)，实况就按不下去。
+     *
+     * 这里把视频轨单独抽出来重封装成一个标准 MOV：ftyp + moov(只有视频轨) + 原始 mdat。
+     * 视频样本数据原样拷贝，只按新的位置平移 stco/co64 偏移；音频仍由 PcmAudio 从原文件抽。
+     * 其它格式（或重封装失败）原样返回，不影响普通视频。
+     */
+    fun videoOnly(context: Context, uri: Uri): Uri {
+        if (uri.scheme != "file") return uri
+        val src = uri.path?.let { File(it) } ?: return uri
+        if (!src.isFile || !src.name.lowercase().endsWith(".mov")) return uri
+        val out = videoOnlyFileFor(context, src)
+        if (out.isFile && out.length() > 0) return Uri.fromFile(out)
+        val ok = runCatching { remuxVideoOnly(src, out) }.getOrDefault(false)
+        return if (ok) Uri.fromFile(out) else uri
+    }
+
+    private fun videoOnlyFileFor(context: Context, src: File): File {
+        val key = Integer.toHexString(
+            (src.absolutePath + "|" + src.length() + "|" + src.lastModified()).hashCode()
+        )
+        return File(File(context.cacheDir, "motion"), "v_$key.mov")
+    }
+
+    private class MovBox(val type: String, val start: Long, val payload: Long, val end: Long)
+
+    private fun movBoxes(raf: RandomAccessFile, start: Long, end: Long): List<MovBox> {
+        val out = ArrayList<MovBox>()
+        var pos = start
+        val hdr = ByteArray(16)
+        while (pos + 8 <= end) {
+            raf.seek(pos)
+            raf.readFully(hdr, 0, 8)
+            var size = beU32(hdr, 0).toLong()
+            val type = String(hdr, 4, 4, Charsets.US_ASCII)
+            var payload = pos + 8
+            if (size == 1L) {
+                if (pos + 16 > end) break
+                raf.readFully(hdr, 8, 8)
+                size = beU64(hdr, 8)
+                payload = pos + 16
+            } else if (size == 0L) {
+                size = end - pos
+            }
+            if (size < payload - pos || pos + size > end) break
+            out.add(MovBox(type, pos, payload, pos + size))
+            pos += size
+        }
+        return out
+    }
+
+    private fun movRead(raf: RandomAccessFile, b: MovBox, max: Int = 32 * 1024 * 1024): ByteArray? {
+        val n = b.end - b.start
+        if (n <= 0 || n > max) return null
+        val buf = ByteArray(n.toInt())
+        raf.seek(b.start)
+        raf.readFully(buf)
+        return buf
+    }
+
+    private fun beU32(b: ByteArray, o: Int): Int =
+        ((b[o].toInt() and 0xFF) shl 24) or ((b[o + 1].toInt() and 0xFF) shl 16) or
+            ((b[o + 2].toInt() and 0xFF) shl 8) or (b[o + 3].toInt() and 0xFF)
+
+    private fun beU64(b: ByteArray, o: Int): Long {
+        var v = 0L
+        for (i in 0 until 8) v = (v shl 8) or (b[o + i].toLong() and 0xFF)
+        return v
+    }
+
+    private fun putBe32(b: ByteArray, o: Int, v: Int) {
+        b[o] = (v ushr 24).toByte(); b[o + 1] = (v ushr 16).toByte()
+        b[o + 2] = (v ushr 8).toByte(); b[o + 3] = v.toByte()
+    }
+
+    private fun putBe64(b: ByteArray, o: Int, v: Long) {
+        for (i in 0 until 8) b[o + i] = (v ushr (56 - i * 8)).toByte()
+    }
+
+    private fun movBox(type: String, payload: ByteArray): ByteArray {
+        val out = ByteArray(8 + payload.size)
+        putBe32(out, 0, out.size)
+        val t = type.toByteArray(Charsets.US_ASCII)
+        System.arraycopy(t, 0, out, 4, 4)
+        System.arraycopy(payload, 0, out, 8, payload.size)
+        return out
+    }
+
+    private fun movCat(vararg parts: ByteArray?): ByteArray {
+        val out = ByteArrayOutputStream()
+        for (p in parts) if (p != null) out.write(p)
+        return out.toByteArray()
+    }
+
+    private fun remuxVideoOnly(src: File, out: File): Boolean {
+        if (!src.isFile || out.absolutePath == src.absolutePath) return false
+        out.parentFile?.mkdirs()
+        val tmp = File(out.parentFile, out.name + ".part")
+        tmp.delete()
+        val ok = runCatching {
+            RandomAccessFile(src, "r").use { raf ->
+                val len = raf.length()
+                val top = movBoxes(raf, 0, len)
+                val moov = top.firstOrNull { it.type == "moov" } ?: return@runCatching false
+                val mdat = top.firstOrNull { it.type == "mdat" } ?: return@runCatching false
+                val moovKids = movBoxes(raf, moov.payload, moov.end)
+                val mvhd = moovKids.firstOrNull { it.type == "mvhd" } ?: return@runCatching false
+                val mvhdRaw = movRead(raf, mvhd) ?: return@runCatching false
+
+                for (trak in moovKids.filter { it.type == "trak" }) {
+                    val tbs = movBoxes(raf, trak.payload, trak.end)
+                    val mdia = tbs.firstOrNull { it.type == "mdia" } ?: continue
+                    val mbs = movBoxes(raf, mdia.payload, mdia.end)
+                    val hdlr = mbs.firstOrNull { it.type == "hdlr" } ?: continue
+                    val hb = movRead(raf, hdlr) ?: continue
+                    if (hb.size < 20 || String(hb, 16, 4, Charsets.US_ASCII) != "vide") continue
+
+                    val tkhd = tbs.firstOrNull { it.type == "tkhd" }?.let { movRead(raf, it) }
+                        ?: continue
+                    val edts = tbs.firstOrNull { it.type == "edts" }?.let { movRead(raf, it) }
+                    val mdhd = mbs.firstOrNull { it.type == "mdhd" }?.let { movRead(raf, it) }
+                        ?: continue
+                    val mdiaHdlr = movRead(raf, hdlr) ?: continue
+                    val minf = mbs.firstOrNull { it.type == "minf" } ?: continue
+                    val nbs = movBoxes(raf, minf.payload, minf.end)
+                    val vmhd = nbs.firstOrNull { it.type == "vmhd" }?.let { movRead(raf, it) }
+                    val minfHdlr = nbs.firstOrNull { it.type == "hdlr" }?.let { movRead(raf, it) }
+                    val dinf = nbs.firstOrNull { it.type == "dinf" }?.let { movRead(raf, it) }
+                    val stbl = nbs.firstOrNull { it.type == "stbl" } ?: continue
+                    val sbs = movBoxes(raf, stbl.payload, stbl.end)
+                    // 白名单：stsd/stts/ctts/cslg/stss/sdtp/stsc/stsz/stco/co64 + HEVC 分组的 sgpd/sbgp。
+                    // 直接丢掉 trak 级 tapt/meta 等苹果私有 box，它们是系统解析器报错的根源。
+                    val keep = setOf(
+                        "stsd", "stts", "ctts", "cslg", "stss", "sdtp", "stsc", "stsz",
+                        "stco", "co64", "sgpd", "sbgp"
+                    )
+                    val tables = sbs.filter { it.type in keep }
+                    if (tables.none { it.type == "stco" || it.type == "co64" }) return@runCatching false
+                    val tableRaws = tables.map { movRead(raf, it) ?: return@runCatching false }
+
+                    fun buildMoov(delta: Long): ByteArray? {
+                        val parts = ArrayList<ByteArray>(tables.size)
+                        for (idx in tables.indices) {
+                            val tag = tables[idx].type
+                            val base = tableRaws[idx]
+                            if (tag != "stco" && tag != "co64") {
+                                parts.add(base)
+                                continue
+                            }
+                            val raw = base.copyOf()
+                            val n = beU32(raw, 12)
+                            var pos = 16
+                            for (i in 0 until n) {
+                                if (tag == "stco") {
+                                    val old = beU32(raw, pos).toLong()
+                                    val nv = old + delta
+                                    if (nv < 0 || nv > 0xFFFFFFFFL) return null
+                                    putBe32(raw, pos, nv.toInt())
+                                    pos += 4
+                                } else {
+                                    val old = beU64(raw, pos)
+                                    val nv = old + delta
+                                    if (nv < 0) return null
+                                    putBe64(raw, pos, nv)
+                                    pos += 8
+                                }
+                            }
+                            parts.add(raw)
+                        }
+                        val stblPayload = movCat(*parts.toTypedArray())
+                        val stblBox = movBox("stbl", stblPayload)
+                        val minfBox = movBox("minf", movCat(vmhd, minfHdlr, dinf, stblBox))
+                        val mdiaBox = movBox("mdia", movCat(mdhd, mdiaHdlr, minfBox))
+                        val trakBox = movBox("trak", movCat(tkhd, edts, mdiaBox))
+                        return movBox("moov", movCat(mvhdRaw, trakBox))
+                    }
+
+                    val moov0 = buildMoov(0) ?: return@runCatching false
+                    val ftypPayload = "qt  ".toByteArray(Charsets.US_ASCII) +
+                        ByteArray(4) +
+                        "qt  ".toByteArray(Charsets.US_ASCII) +
+                        "qt  ".toByteArray(Charsets.US_ASCII)
+                    val ftyp = movBox("ftyp", ftypPayload)
+                    val newMdatPayload = ftyp.size.toLong() + moov0.size.toLong() + 8L
+                    val delta = newMdatPayload - mdat.payload
+                    val moovFinal = buildMoov(delta) ?: return@runCatching false
+                    if (moovFinal.size != moov0.size) return@runCatching false
+
+                    FileOutputStream(tmp).use { fos ->
+                        fos.write(ftyp)
+                        fos.write(moovFinal)
+                        val mdatPayloadLen = mdat.end - mdat.payload
+                        if (mdatPayloadLen > 0xFFFFFFFFL) return@runCatching false
+                        val mdatHdr = ByteArray(8)
+                        putBe32(mdatHdr, 0, (mdatPayloadLen + 8).toInt())
+                        System.arraycopy("mdat".toByteArray(Charsets.US_ASCII), 0, mdatHdr, 4, 4)
+                        fos.write(mdatHdr)
+                        raf.seek(mdat.payload)
+                        val buf = ByteArray(256 * 1024)
+                        var left = mdatPayloadLen
+                        while (left > 0) {
+                            val r = raf.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                            if (r <= 0) break
+                            fos.write(buf, 0, r)
+                            left -= r
+                        }
+                        if (left != 0L) return@runCatching false
+                    }
+                    out.delete()
+                    if (!tmp.renameTo(out)) return@runCatching false
+                    prune(out.parentFile)
+                    return@runCatching true
+                }
+                false
+            }
+        }.getOrDefault(false)
+        if (!ok) tmp.delete()
+        return ok
+    }
+
 
     private fun sizeOf(context: Context, uri: Uri): Long? {
         if (uri.scheme == "file") {

@@ -1031,11 +1031,16 @@ class MotionPlayer(context: Context, private val useTexture: Boolean = false) : 
         val app = context.applicationContext
         opener.execute {
             val p = runCatching { MediaPlayer() }.getOrNull()
+            // 苹果实况的 MOV 可能带私有元数据轨导致系统解复用器整段拒收；
+            // 实况层先拿只含视频轨的缓存副本给 MediaPlayer，音频仍从原文件抽（PcmAudio）。
+            val playbackUri = if (useTexture) {
+                runCatching { com.heifviewer.MotionPhoto.videoOnly(app, uri) }.getOrDefault(uri)
+            } else uri
             val ok = p != null && runCatching {
-                when (uri.scheme) {
-                    "file" -> p.setDataSource(uri.path)
-                    "content" -> p.setDataSource(app, uri)
-                    else -> p.setDataSource(uri.toString())
+                when (playbackUri.scheme) {
+                    "file" -> p.setDataSource(playbackUri.path)
+                    "content" -> p.setDataSource(app, playbackUri)
+                    else -> p.setDataSource(playbackUri.toString())
                 }
             }.isSuccess
             // 实况层顺手看是不是苹果 lpcm 音轨；普通视频不做这步
