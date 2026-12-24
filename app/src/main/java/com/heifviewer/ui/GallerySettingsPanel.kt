@@ -54,6 +54,8 @@ class GallerySettingsPanel @JvmOverloads constructor(
         private const val PILL_IN = 3f
         private const val RADIUS = Material.RADIUS_MENU
         private const val W = 268f
+        /** pressIdx 的特殊值：按在「赞赏作者」这一行上（普通行是 0..3，-1 是没按在控件上） */
+        private const val DONATE_PRESS = -2
     }
 
     /** 一行配置：左标签 + 右侧分段选项（两档或三档） */
@@ -72,6 +74,8 @@ class GallerySettingsPanel @JvmOverloads constructor(
     /** 底部切换胶囊的横向对齐：靠左 / 居中 / 靠右（[ModeSwitchBar] 的那三个常量） */
     var onTabAlign: ((Int) -> Unit)? = null
     var onDismiss: (() -> Unit)? = null
+    /** 点「赞赏作者」：由 Activity 收起面板并打开赞赏卡 */
+    var onDonate: (() -> Unit)? = null
 
     /** 抓背板时要一起排除的兄弟层（设置遮罩、文件夹弹窗等），避免把遮罩拍进玻璃里 */
     var extraBackdropExclude: ((MutableList<View>) -> Unit)? = null
@@ -86,6 +90,8 @@ class GallerySettingsPanel @JvmOverloads constructor(
     private val segs = Array(rowDefs.size) { RectF() }
     /** 各行整行矩形（分割线按它算，不跟胶囊绑在一起） */
     private val rowsRect = Array(rowDefs.size) { RectF() }
+    /** 最底下一行「赞赏作者」：整行可点，右侧带说明和箭头 */
+    private val donateRect = RectF()
     private val segPos = FloatArray(rowDefs.size)
     /** 每一档正在滑向的目标；用来判断"是不是同一趟滑动"，避免被外部同步打断 */
     private val segTarget = FloatArray(rowDefs.size)
@@ -120,6 +126,13 @@ class GallerySettingsPanel @JvmOverloads constructor(
     }
 
     private val r = Path()
+    private val chevronPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = dp(1.7f)
+    }
+    private val chevronPath = Path()
 
     /** 展开起点：设置按钮在父容器里的矩形，由 Activity 传入；让菜单从按钮里"长"出来 */
     private val anchor = RectF()
@@ -438,7 +451,7 @@ class GallerySettingsPanel @JvmOverloads constructor(
 
     private fun measureCardWidth(): Float = context.dialogWidth(resources.displayMetrics.widthPixels).toFloat()
     private fun measureCardHeight(): Float =
-        dp(PAD_V * 2f) + dp(ROW_H) * rowDefs.size + dp(DIV) * (rowDefs.size - 1) + dp(FOOTER_H)
+        dp(PAD_V * 2f) + dp(ROW_H) * (rowDefs.size + 1) + dp(DIV) * rowDefs.size + dp(FOOTER_H)
 
     fun setTopOffset(px: Float) {
         if (abs(px - topOffset) < 0.5f) return
@@ -477,6 +490,8 @@ class GallerySettingsPanel @JvmOverloads constructor(
             rowsRect[i].set(segL, t, segR, t + dp(ROW_H))
             segs[i].set(segL, t + dp(TRACK_V), segR, t + dp(ROW_H) - dp(TRACK_V))
         }
+        val dt = card.top + dp(PAD_V) + (dp(ROW_H) + dp(DIV)) * rowDefs.size
+        donateRect.set(card.left + dp(PAD_H), dt, card.right - dp(PAD_H), dt + dp(ROW_H))
         tintShader = Material.tintShader(card.top, card.bottom)
         frostShaderFor = null
         applyPosition()
@@ -566,6 +581,35 @@ class GallerySettingsPanel @JvmOverloads constructor(
             }
 
             if (pressedRow) c.restore()
+        }
+
+        // 赞赏作者：整行是入口，右侧一句说明 + 箭头；按压时整行一起按分段档轻放大
+        run {
+            val pressed = pressIdx == DONATE_PRESS
+            if (pressed) {
+                c.save()
+                c.scale(pressK, pressK, donateRect.centerX(), donateRect.centerY())
+            }
+            val cy = donateRect.centerY()
+            val ty = cy - (fm.ascent + fm.descent) / 2f
+            labelPaint.color = scaledColor(Theme.palette.label, contentA)
+            c.drawText("赞赏作者", donateRect.left, ty, labelPaint)
+
+            val right = "请作者喝杯咖啡"
+            textPaint.color = scaledColor(Theme.palette.segMuted, contentA)
+            val tw = textPaint.measureText(right)
+            val arrowW = dp(6f)
+            val gap = dp(7f)
+            val arrowRight = donateRect.right
+            c.drawText(right, arrowRight - arrowW - gap - tw, ty, textPaint)
+            chevronPaint.color = scaledColor(Theme.palette.segMuted, contentA)
+            val ax = arrowRight - arrowW
+            chevronPath.reset()
+            chevronPath.moveTo(ax, cy - dp(5f))
+            chevronPath.lineTo(ax + dp(4.6f), cy)
+            chevronPath.lineTo(ax, cy + dp(5f))
+            c.drawPath(chevronPath, chevronPaint)
+            if (pressed) c.restore()
         }
 
         // 底部：当前版本号（面板内唯一常驻的信息行，不参与触摸）
@@ -733,23 +777,33 @@ class GallerySettingsPanel @JvmOverloads constructor(
                 downIn = card.contains(e.x, e.y)
                 downX = e.x
                 downY = e.y
-                val idx = (0 until rowDefs.size).firstOrNull { segs[it].contains(e.x, e.y) } ?: -1
-                pressIdx = idx
-                if (idx >= 0) pressDown()
+                val segIdx = (0 until rowDefs.size).firstOrNull { segs[it].contains(e.x, e.y) } ?: -1
+                pressIdx = when {
+                    segIdx >= 0 -> segIdx
+                    donateRect.contains(e.x, e.y) -> DONATE_PRESS
+                    else -> -1
+                }
+                if (pressIdx != -1) pressDown()
                 invalidate()
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                val idx = (0 until rowDefs.size).firstOrNull { segs[it].contains(e.x, e.y) } ?: -1
+                val segIdx = (0 until rowDefs.size).firstOrNull { segs[it].contains(e.x, e.y) } ?: -1
+                val idx = when {
+                    segIdx >= 0 -> segIdx
+                    donateRect.contains(e.x, e.y) -> DONATE_PRESS
+                    else -> -1
+                }
                 if (idx != pressIdx) {
                     pressIdx = idx
-                    if (idx >= 0) pressDown() else pressUp()
+                    if (idx != -1) pressDown() else pressUp()
                     invalidate()
                 }
                 return true
             }
             MotionEvent.ACTION_UP -> {
-                val hadPress = pressIdx >= 0
+                val hadPress = pressIdx != -1
+                val wasDonate = pressIdx == DONATE_PRESS
                 pressIdx = -1
                 pressUp()
                 invalidate()
@@ -760,12 +814,18 @@ class GallerySettingsPanel @JvmOverloads constructor(
                     return true
                 }
                 val idx = (0 until rowDefs.size).firstOrNull { segs[it].contains(e.x, e.y) } ?: -1
-                if (idx >= 0) {
-                    val want = segIndexAt(idx, e.x)
-                    if (abs(segPos[idx] - want) > 0.01f) pick(idx, want)
-                } else if (!hadPress) {
-                    // 按在卡面空白处松手 → 收起；按在控件上、只是没改变选择 → 保持打开
-                    onDismiss?.invoke()
+                when {
+                    idx >= 0 -> {
+                        val want = segIndexAt(idx, e.x)
+                        if (abs(segPos[idx] - want) > 0.01f) pick(idx, want)
+                    }
+                    wasDonate && donateRect.contains(e.x, e.y) -> {
+                        onDonate?.invoke()
+                    }
+                    !hadPress -> {
+                        // 按在卡面空白处松手 → 收起；按在控件上、只是没改变选择 → 保持打开
+                        onDismiss?.invoke()
+                    }
                 }
                 return true
             }

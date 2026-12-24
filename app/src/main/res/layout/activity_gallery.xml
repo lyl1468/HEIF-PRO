@@ -278,4 +278,11 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|start" />
+
+    <!-- 设置菜单里「赞赏作者」打开的收款码 + 小红书入口浮层 -->
+    <com.heifviewer.ui.DonateSheet
+        android:id="@+id/donate_sheet"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
 </FrameLayout>

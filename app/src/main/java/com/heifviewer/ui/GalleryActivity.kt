@@ -65,6 +65,7 @@ class GalleryActivity : Activity() {
     private lateinit var emptyIcon: ImageView
     private lateinit var emptySpinner: ProgressBar
     private lateinit var panel: GallerySettingsPanel
+    private lateinit var donateSheet: DonateSheet
     private lateinit var settingsBtn: GlassButton
     private lateinit var settingsScrim: View
     private lateinit var topbar: GlassBar
@@ -226,6 +227,9 @@ class GalleryActivity : Activity() {
         emptyIcon = findViewById(R.id.empty_icon)
         emptySpinner = findViewById(R.id.empty_spinner)
         panel = findViewById(R.id.settings_panel)
+        donateSheet = findViewById(R.id.donate_sheet)
+        donateSheet.paintSkin()
+        donateSheet.onOpenXhs = { openXhsProfile() }
         settingsScrim = findViewById(R.id.settings_scrim)
         settingsScrim.setOnClickListener { if (panel.isOpen()) closePanel() }
         panel.extraBackdropExclude = { list -> list.add(settingsScrim) }
@@ -582,6 +586,7 @@ class GalleryActivity : Activity() {
             modeBar.setAlign(a, animate = true)
         }
         panel.onDismiss = { closePanel() }
+        panel.onDonate = { openDonateSheet() }
 
         // 相册页也做 edge-to-edge。否则从查看器回来时系统栏重新出现，
         // 窗口内容区高度变化 -> 网格重新按比例分配滚动位置 -> 格子整体位移，
@@ -1926,6 +1931,27 @@ class GalleryActivity : Activity() {
         }
     }
 
+    /** 赞赏作者：面板先收，再把收款码卡弹出来（等面板 170ms 收起完，背板才干净） */
+    private fun openDonateSheet() {
+        val wasOpen = panel.isOpen()
+        if (wasOpen) closePanel()
+        val root = findViewById<ViewGroup>(R.id.root)
+        root.postDelayed({
+            if (isFinishing || isDestroyed) return@postDelayed
+            if (!::donateSheet.isInitialized || donateSheet.isOpen()) return@postDelayed
+            donateSheet.open(root)
+        }, if (wasOpen) 190L else 0L)
+    }
+
+    /** 打开作者小红书主页：用户可直接关注 / 私信反馈 Bug */
+    private fun openXhsProfile() {
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DonateSheet.XHS_URL)))
+        }.onFailure {
+            Toast.makeText(this, "无法打开小红书链接", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     /** 底栏对齐：靠左 / 居中 / 靠右 三档都留着，认不出来的值默认居中 */
     private fun normalizeAlign(a: Int): Int = when (a) {
         ModeSwitchBar.START, ModeSwitchBar.END -> a
@@ -2782,6 +2808,7 @@ class GalleryActivity : Activity() {
         topbar.refreshTheme()
         modeBar.refreshTheme()
         panel.refreshTheme()
+        if (::donateSheet.isInitialized) donateSheet.paintSkin()
         if (::albumMenu.isInitialized) albumMenu.refreshTheme()
         if (::renameSheet.isInitialized) renameSheet.refreshTheme()
         if (::removeSheet.isInitialized) removeSheet.paintSkin()
@@ -2891,6 +2918,10 @@ class GalleryActivity : Activity() {
     @Deprecated("面板开着的时候，返回键先收面板；多选态先退多选")
     override fun onBackPressed() {
         if (::taskProgress.isInitialized && taskProgress.isActive()) return
+        if (::donateSheet.isInitialized && donateSheet.isOpen()) {
+            donateSheet.dismiss()
+            return
+        }
         if (::shareMenu.isInitialized && shareMenu.isOpen()) {
             shareMenu.dismiss()
             return
