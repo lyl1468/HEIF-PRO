@@ -222,6 +222,14 @@ class ViewerRoot @JvmOverloads constructor(
     private var interruptedMotion = false
 
     private var pinchActive = false
+    /**
+     * 这一轮捏合是不是从"已经放大"的状态起手的。
+     *
+     * 放大态缩回来时，适应屏幕是一道档位：这一次手势只把图缩到适应（再继续捏只是
+     * 阻尼越来越大的橡皮筋），不直接连进退场；抬手回弹到适应后，下一次从适应态
+     * 起手的捏合才允许退场。
+     */
+    private var pinchFromZoomed = false
     // 双指往外捏：不是"缩小照片"，是"退出大图"——照片朝着原来那个格子收，网格从底下透出来
     private var pinchOut = false
     private var pinchOutP = 0f
@@ -673,6 +681,7 @@ class ViewerRoot @JvmOverloads constructor(
         deck?.let { if (it.shift != 0f) it.snapHome() }
         mode = Mode.PINCH
         pinchActive = true
+        pinchFromZoomed = s.isZoomed
         suppressGestures = true
         moved = true
         pinchSpan0 = pointerSpan(ev).coerceAtLeast(context.dp(14f))
@@ -696,8 +705,9 @@ class ViewerRoot @JvmOverloads constructor(
         if (pinchActive) {
             if (ev.pointerCount >= 2) {
                 val f = pointerSpan(ev) / pinchSpan0
-                if (!pinchOut && f < 0.95f) {
-                    // 已经在 fit 上还要往外捏：这一下不是缩放，是"退出大图"
+                if (!pinchOut && !pinchFromZoomed && f < 0.95f) {
+                    // 已经在 fit 上还要往外捏：这一下不是缩放，是"退出大图"。
+                    // 从放大态起手缩回来的这一次手势不退场，先把适应当档位停住
                     val s0 = deck?.currentSurface()
                     if (s0 != null && !s0.isZoomed) {
                         if (beginDismiss()) {
