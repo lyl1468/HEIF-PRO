@@ -15,6 +15,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.heifviewer.R
+import com.heifviewer.ui.ButtonKind
 import com.heifviewer.ui.Curves
 import com.heifviewer.ui.DialogButton
 import com.heifviewer.ui.GlassCard
@@ -24,11 +25,12 @@ import com.heifviewer.ui.Theme
 import com.heifviewer.ui.dialogWidth
 
 /**
- * 导出完成后的三选一浮层：接力编辑 / 存为新图 / 取消。
+ * 导出完成后的三选一浮层：存为新图 / 用系统相册编辑 / 取消。
  *
  * 沿用删除确认层那套磨砂卡片（背后是当前编辑画面的模糊版本）。
- * 「接力编辑」自成一组，做成独立的渐变功能卡片（图标 + 标题 + 说明 + 箭头），一眼区别于普通按钮；
- * 「存为新图」（强调色实底主按钮）与「取消」并排成一组，放在功能卡片下方。
+ * 三颗按钮全部走 [DialogButton]（ButtonKind.LARGE：50dp / R25 / 15sp / 按压 1.05×）：
+ * 主操作「存为新图」强调色实底通栏；「用系统相册编辑」与「取消」用玻璃胶囊，
+ * 前者在胶囊上叠左侧圆底图标与右侧 chevron，表达「跳转系统编辑」。
  */
 class ExportSheet @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null
@@ -36,7 +38,6 @@ class ExportSheet @JvmOverloads constructor(
 
     companion object {
         private const val CARD_PAD_H = 20f
-        private val RELAY_END = 0xFF5E5CE6.toInt()
     }
 
     var onSave: (() -> Unit)? = null
@@ -51,10 +52,10 @@ class ExportSheet @JvmOverloads constructor(
     private val title = TextView(context)
     private val subtitle = TextView(context)
     private val saveBtn = DialogButton(context)
-    private val relayCard = LinearLayout(context)
+    private val relayWrap = FrameLayout(context)
+    private val relayBtn = DialogButton(context)
+    private val relayBadge = FrameLayout(context)
     private val relayIcon = ImageView(context)
-    private val relayTitle = TextView(context)
-    private val relaySub = TextView(context)
     private val relayChevron = ImageView(context)
     private val cancelBtn = DialogButton(context)
 
@@ -68,7 +69,7 @@ class ExportSheet @JvmOverloads constructor(
 
         card.orientation = LinearLayout.VERTICAL
         card.isClickable = true
-        card.setPadding(dp(CARD_PAD_H).toInt(), dp(24f).toInt(), dp(CARD_PAD_H).toInt(), dp(20f).toInt())
+        card.setPadding(dp(CARD_PAD_H).toInt(), dp(24f).toInt(), dp(CARD_PAD_H).toInt(), dp(18f).toInt())
         card.elevation = dp(24f)
         addView(card, LayoutParams(context.dialogWidth(), LayoutParams.WRAP_CONTENT, Gravity.CENTER))
 
@@ -90,90 +91,67 @@ class ExportSheet @JvmOverloads constructor(
                 .apply { topMargin = dp(7f).toInt() }
         )
 
-        val gap = dp(10f).toInt()
-
         saveBtn.text = "存为新图"
         saveBtn.variant = DialogButton.Variant.PRIMARY
-        cancelBtn.text = "取消"
-        cancelBtn.variant = DialogButton.Variant.GLASS
         saveBtn.setOnClickListener { choose(onSave) }
-        cancelBtn.setOnClickListener { dismiss() }
-
-        // 接力编辑：渐变功能卡片（不是普通胶囊按钮），自成一组放在最上方
-        relayCard.orientation = LinearLayout.HORIZONTAL
-        relayCard.gravity = Gravity.CENTER_VERTICAL
-        relayCard.setPadding(dp(13f).toInt(), 0, dp(12f).toInt(), 0)
-        relayCard.isClickable = true
-        relayCard.setOnClickListener { choose(onRelay) }
-        Press.attach(relayCard, Press.CHIP_SCALE, unclip = false)
-
-        val badge = FrameLayout(context)
-        val badgeBg = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(0x33FFFFFF)
-        }
-        badge.background = badgeBg
-        relayIcon.setImageResource(R.drawable.ic_relay_edit)
-        relayIcon.colorFilter = PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
-        badge.addView(relayIcon, FrameLayout.LayoutParams(dp(22f).toInt(), dp(22f).toInt(), Gravity.CENTER))
-        relayCard.addView(badge, LinearLayout.LayoutParams(dp(40f).toInt(), dp(40f).toInt()))
-
-        val texts = LinearLayout(context)
-        texts.orientation = LinearLayout.VERTICAL
-        texts.gravity = Gravity.CENTER_VERTICAL
-        relayTitle.text = "接力编辑"
-        relayTitle.includeFontPadding = false
-        relayTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15.5f)
-        relayTitle.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        relaySub.text = "交给系统相册继续精修"
-        relaySub.includeFontPadding = false
-        relaySub.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11.5f)
-        texts.addView(relayTitle, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-        texts.addView(
-            relaySub,
-            LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(2f).toInt() }
+        card.addView(
+            saveBtn,
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(20f).toInt() }
         )
-        relayCard.addView(
-            texts,
-            LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+
+        // 用系统相册编辑：标准 DialogButton GLASS 胶囊上叠左右装饰，
+        // wrapper 承接点击与 ButtonKind.LARGE 按压，三颗按钮手感一致
+        relayWrap.isClickable = true
+        relayWrap.isFocusable = true
+        relayWrap.clipChildren = false
+        relayWrap.clipToPadding = false
+        relayWrap.contentDescription = "用系统相册编辑"
+        relayWrap.setOnClickListener { choose(onRelay) }
+        Press.attach(relayWrap, ButtonKind.LARGE)
+
+        relayBtn.text = "用系统相册编辑"
+        relayBtn.variant = DialogButton.Variant.GLASS
+        relayBtn.isClickable = false
+        relayBtn.isFocusable = false
+        relayBtn.isLongClickable = false
+        relayBtn.setOnTouchListener(null)
+        relayBtn.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        relayWrap.addView(relayBtn, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        relayIcon.setImageResource(R.drawable.ic_relay_edit)
+        relayIcon.scaleType = ImageView.ScaleType.FIT_CENTER
+        relayBadge.addView(
+            relayIcon,
+            FrameLayout.LayoutParams(dp(13f).toInt(), dp(13f).toInt(), Gravity.CENTER)
+        )
+        relayWrap.addView(
+            relayBadge,
+            FrameLayout.LayoutParams(dp(28f).toInt(), dp(28f).toInt(), Gravity.START or Gravity.CENTER_VERTICAL)
                 .apply { leftMargin = dp(11f).toInt() }
         )
 
         relayChevron.setImageResource(R.drawable.ic_chevron_right)
-        relayChevron.colorFilter = PorterDuffColorFilter(0xD9FFFFFF.toInt(), PorterDuff.Mode.SRC_IN)
-        relayCard.addView(
+        relayChevron.scaleType = ImageView.ScaleType.FIT_CENTER
+        relayWrap.addView(
             relayChevron,
-            LinearLayout.LayoutParams(dp(14f).toInt(), dp(14f).toInt())
-                .apply { leftMargin = dp(6f).toInt() }
+            FrameLayout.LayoutParams(dp(8f).toInt(), dp(14f).toInt(), Gravity.END or Gravity.CENTER_VERTICAL)
+                .apply { rightMargin = dp(16f).toInt() }
         )
 
         card.addView(
-            relayCard,
-            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(72f).toInt())
-                .apply { topMargin = dp(18f).toInt() }
+            relayWrap,
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(10f).toInt() }
         )
 
-        // 存为新图 + 取消：并排一组，放在功能卡片下方
-        val actionRow = LinearLayout(context)
-        actionRow.orientation = LinearLayout.HORIZONTAL
-        actionRow.gravity = Gravity.CENTER_VERTICAL
-        // 行高由组件决定，放开子视图裁切让 1.05 的按压胀幅完整显示；卡片内边距兜底
-        actionRow.clipChildren = false
-        actionRow.clipToPadding = false
-        actionRow.addView(
-            saveBtn,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        )
-        actionRow.addView(
+        cancelBtn.text = "取消"
+        cancelBtn.variant = DialogButton.Variant.GLASS
+        cancelBtn.setOnClickListener { dismiss() }
+        card.addView(
             cancelBtn,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                .apply { leftMargin = gap }
-        )
-        card.addView(
-            actionRow,
-            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(14f).toInt() }
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(12f).toInt() }
         )
 
         paintSkin()
@@ -184,19 +162,22 @@ class ExportSheet @JvmOverloads constructor(
         val p = Theme.palette
         title.setTextColor(p.textBright)
         subtitle.setTextColor(p.textSecondary)
-        saveBtn.applySkin()
+        relayBtn.applySkin()
+        cancelBtn.textTint = p.textSecondary
         cancelBtn.applySkin()
-        // 接力编辑：蓝 → 靛紫渐变卡片，带内高光描边
-        relayCard.background = GradientDrawable(
-            GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(p.accent, RELAY_END)
-        ).apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(22f)
-            setStroke(dp(0.8f).toInt(), 0x38FFFFFF)
+        saveBtn.applySkin()
+        relayBadge.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(if (p.isDark) 0x21FFFFFF else 0x0F000000)
+            setStroke(
+                (0.6f * density).toInt().coerceAtLeast(1),
+                if (p.isDark) 0x14FFFFFF else 0x12000000
+            )
         }
-        relayCard.elevation = dp(6f)
-        relayTitle.setTextColor(Color.WHITE)
-        relaySub.setTextColor(0xD1FFFFFF.toInt())
+        val accessoryTint = if (p.isDark) Color.WHITE else p.textBright
+        relayIcon.colorFilter = PorterDuffColorFilter(accessoryTint, PorterDuff.Mode.SRC_IN)
+        relayChevron.colorFilter = PorterDuffColorFilter(accessoryTint, PorterDuff.Mode.SRC_IN)
+        relayChevron.alpha = 0.78f
         scrim.setBackgroundColor(Color.argb(p.scrim, 0, 0, 0))
         card.applyGlassSkin(Material.RADIUS_DIALOG)
     }
