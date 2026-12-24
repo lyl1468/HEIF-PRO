@@ -4387,7 +4387,12 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         onMotionActive()
     }
 
+    override fun onChipPressDown() {
+        if (chromeVisible) rescheduleChromeHide(6000L)
+    }
+
     override fun onChipTap() {
+        if (chromeVisible) rescheduleChromeHide(4000L)
         if (!hdrSupported) {
             Toast.makeText(this, "此屏幕不支持 HDR 显示", Toast.LENGTH_SHORT).show()
             return
@@ -5841,6 +5846,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         val curUri = uris.getOrNull(index)
         val want = if (curUri != null && index in uris.indices && !isVideoAt(index)) fullMaxDim(index) else 0
         useHdr = !useHdr
+        if (chromeVisible) rescheduleChromeHide(4000L)
         // 窗口色彩模式不再跟着翻（见 applyColorMode）：现在只换像素，不换显示管线
         updateChip()
         // 成对缓存命中的话：直接把另一模式位图换上来，零等待、同源同细节。

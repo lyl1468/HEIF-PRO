@@ -81,8 +81,12 @@ class ViewerRoot @JvmOverloads constructor(
         /** 点了底部缩略条里的某一格，跳到那张 */
         fun onStripTap(index: Int)
         fun onChipTap()
+        /** 手指按到 HDR 药丸：先把浮层自动隐藏计时往后推，别在抬手前把药丸淡没 */
+        fun onChipPressDown() {}
         /** 点了实况药丸：播一遍 / 再点一下收 */
         fun onLiveChipTap() {}
+        /** 手指按到实况药丸：同上，别让药丸在按下后消失 */
+        fun onLiveChipPressDown() {}
         /** 手指落到照片上（不在药丸上）：按钮起播的那一份要就地收住 */
         fun onPhotoTouchDown() {}
         fun onDismissStarted()
@@ -252,6 +256,9 @@ class ViewerRoot @JvmOverloads constructor(
     private var lastTapUpMs = 0L
     private var lastTapX = 0f
     private var lastTapY = 0f
+    // 药丸点击不走 200ms 双击等待，直接兑现；短时间去重避免连点两下又切回原档
+    private var lastChipTapUpMs = 0L
+    private var lastLiveChipTapUpMs = 0L
 
     // 入场动画的可接管进度：按下手指时快速收尾，不再瞬间跳到终态
     private var openProgress = 0f
@@ -285,6 +292,30 @@ class ViewerRoot @JvmOverloads constructor(
         }
         pendingTap = r
         postDelayed(r, DOUBLE_TAP_MS)
+    }
+
+    /**
+     * 药丸点击立即兑现（不经过 200ms 双击等待）。
+     * 之前走单击队列：按下后要等 200ms，期间一旦浮层自动隐藏计时到点，
+     * pillHit 就会判成"没点中"，表现为 HDR/SDR 按钮按下没反应；连点两下还会一开一关抵消。
+     */
+    private fun firePillTap(x: Float, y: Float): Boolean {
+        val now = SystemClock.uptimeMillis()
+        if (chipHit(x, y)) {
+            if (now - lastChipTapUpMs < 350L) return true
+            lastChipTapUpMs = now
+            cancelPendingTap()
+            host?.onChipTap()
+            return true
+        }
+        if (liveChipHit(x, y)) {
+            if (now - lastLiveChipTapUpMs < 350L) return true
+            lastLiveChipTapUpMs = now
+            cancelPendingTap()
+            host?.onLiveChipTap()
+            return true
+        }
+        return false
     }
 
     private fun performSingleTap(x: Float, y: Float) {
@@ -464,8 +495,14 @@ class ViewerRoot @JvmOverloads constructor(
             // 落在照片上：按钮起播的那一份先收（落在药丸上不算，那颗药丸自己会派发）
             if (!chipPressed && !liveChipPressed) host?.onPhotoTouchDown()
         }
-        if (chipPressed) chip?.let { com.heifviewer.ui.Press.feed(it, ev, com.heifviewer.ui.ButtonKind.SMALL.pressScale) }
-        if (liveChipPressed) liveChip?.let { com.heifviewer.ui.Press.feed(it, ev, com.heifviewer.ui.ButtonKind.SMALL.pressScale) }
+        if (chipPressed) {
+            chip?.let { com.heifviewer.ui.Press.feed(it, ev, com.heifviewer.ui.ButtonKind.SMALL.pressScale) }
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) host?.onChipPressDown()
+        }
+        if (liveChipPressed) {
+            liveChip?.let { com.heifviewer.ui.Press.feed(it, ev, com.heifviewer.ui.ButtonKind.SMALL.pressScale) }
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) host?.onLiveChipPressDown()
+        }
         if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
             cancelLivePressTimer()
             cancelCopyPress()
@@ -1048,9 +1085,11 @@ class ViewerRoot @JvmOverloads constructor(
                     settlePending()
                     if (!moved) suppressGestures = true
                 }
-                // 真正的单击：按 180ms 短窗口兑现（下一次按下会把它当双击取消）
+                // 真正的单击：药丸立即兑现；照片按 180ms 短窗口区分双击
                 if (!moved && !suppressGestures && !downInStrip && !longPressed && !liveLock) {
-                    scheduleSingleTap(primaryX(ev), primaryY(ev))
+                    val x = primaryX(ev)
+                    val y = primaryY(ev)
+                    if (!firePillTap(x, y)) scheduleSingleTap(x, y)
                 }
             }
         }
