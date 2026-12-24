@@ -6,6 +6,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
@@ -400,7 +401,7 @@ class EditSheet @JvmOverloads constructor(
         buildAspectPanel()
         buildBottomPanel()
         buildTopActions()
-        // 影调参数胶囊：平时隐藏，只在拖动调节时临时浮在屏幕顶部照片上方
+        // 影调参数胶囊：平时隐藏，只在拖动调节时浮在圆环上方、照片下方之间
         toneReadout.apply {
             textSize = 12.5f
             gravity = Gravity.CENTER
@@ -414,7 +415,7 @@ class EditSheet @JvmOverloads constructor(
             alpha = 0f
         }
         addView(toneReadout, LayoutParams(LayoutParams.WRAP_CONTENT, context.dpi(30f), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-            topMargin = topInsetPx + context.dpi(100f)
+            topMargin = 0
         })
         ringView.visibility = INVISIBLE
         ringView.alpha = 0f
@@ -422,11 +423,13 @@ class EditSheet @JvmOverloads constructor(
         addView(ringView, LayoutParams(ringPx, ringPx, Gravity.TOP or Gravity.START))
         configureRulerForTool()
         updateToolButtons(false)
+        toneWheelWrap.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> positionToneReadout() }
         addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             previewView.invalidate()
             updateStripInsets(width)
             updateBottomScrimHeight()
             positionAspectPanel()
+            positionToneReadout()
         }
     }
 
@@ -465,7 +468,7 @@ class EditSheet @JvmOverloads constructor(
             leftMargin = edge
         })
 
-        // 中：阴影 / 中间调 / 高光分段胶囊；每次按下都先触发对应分区的颜色标识
+        // 中：阴影 / 中间调 / 高光分段胶囊；按下立即切区并持续显示对应分区反色，松手淡出
         toneZonePill.orientation = LinearLayout.HORIZONTAL
         toneZonePill.gravity = Gravity.CENTER_VERTICAL
         toneZonePill.setPadding(context.dpi(2f), context.dpi(2f), context.dpi(2f), context.dpi(2f))
@@ -485,12 +488,31 @@ class EditSheet @JvmOverloads constructor(
                 contentDescription = labels[i]
                 setOnTouchListener { _, ev ->
                     Press.feed(toneZonePill, ev, ButtonKind.SEGMENTED.pressScale)
-                    if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN && tab.isTone) {
-                        previewView.showToneZoneHint(i)
+                    when (ev.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            if (tab.isTone) {
+                                // 按下立即切到该分区并保持反色区域，直到松手才淡出
+                                selectToneZone(i, showHint = false)
+                                previewView.holdToneZoneHint(i)
+                            }
+                            true
+                        }
+                        MotionEvent.ACTION_UP -> {
+                            if (tab.isTone) previewView.releaseToneZoneHint()
+                            true
+                        }
+                        MotionEvent.ACTION_CANCEL -> {
+                            if (tab.isTone) previewView.releaseToneZoneHint()
+                            true
+                        }
+                        else -> true
                     }
-                    false
                 }
-                setOnClickListener { selectToneZone(i) }
+                setOnClickListener {
+                    if (tab.isTone) {
+                        selectToneZone(i)
+                    }
+                }
             }
             toneZoneSegs.add(tv)
             toneZonePill.addView(tv, LinearLayout.LayoutParams(0, context.dpi(32f), 1f))
@@ -868,7 +890,7 @@ class EditSheet @JvmOverloads constructor(
         }
         setupTab(tabFilter, R.drawable.ic_camera_filters, "滤镜") { switchTab(EditTab.FILTER) }
         setupTab(tabCrop, R.drawable.ic_crop_rotate, "裁剪") { switchTab(EditTab.CROP) }
-        setupTab(tabTone, R.drawable.ic_slider_horizontal_3, "影调") { switchTab(EditTab.TONE) }
+        setupTab(tabTone, R.drawable.ic_tone_half_sf, "影调") { switchTab(EditTab.TONE) }
         val allTabs = listOf(tabFilter, tabCrop, tabTone)
         for (t in allTabs) {
             Press.attach(t, modeBar, ButtonKind.BOTTOM_NAV)
@@ -1031,12 +1053,11 @@ class EditSheet @JvmOverloads constructor(
             it.topMargin = topPx + context.dpi(56f)
             topActions.layoutParams = it
         }
-        (toneReadout.layoutParams as? LayoutParams)?.let {
-            it.topMargin = topPx + context.dpi(100f)
-            toneReadout.layoutParams = it
-        }
         bottomPanel.setPadding(0, context.dpi(10f), 0, bottomPx + context.dpi(10f))
-        post { positionAspectPanel() }
+        post {
+            positionAspectPanel()
+            positionToneReadout()
+        }
         bumpGlass()
         previewView.invalidate()
     }
@@ -1816,8 +1837,27 @@ class EditSheet @JvmOverloads constructor(
         updateToneReadout()
         main.removeCallbacks(toneReadoutHide)
         toneReadout.animate().cancel()
+        positionToneReadout()
         toneReadout.visibility = VISIBLE
         toneReadout.alpha = 1f
+    }
+
+    /** 参数胶囊固定在圆环正上方（照片下沿与圆环之间的空隙） */
+    private fun positionToneReadout() {
+        if (width <= 0 || height <= 0 || toneWheelWrap.visibility != VISIBLE) return
+        val loc = IntArray(2)
+        val rootLoc = IntArray(2)
+        toneWheelWrap.getLocationInWindow(loc)
+        getLocationInWindow(rootLoc)
+        val wrapTop = loc[1] - rootLoc[1]
+        if (wrapTop <= 0) return
+        val lp = toneReadout.layoutParams as? LayoutParams ?: return
+        val h = lp.height.takeIf { it > 0 } ?: context.dpi(30f)
+        val want = (wrapTop - h - context.dpi(8f)).coerceAtLeast(context.dpi(8f))
+        if (lp.topMargin != want) {
+            lp.topMargin = want
+            toneReadout.layoutParams = lp
+        }
     }
 
     /** 松手后参数先停留可读的一小段时间，再缓慢淡出；再次触摸会重新计时 */
@@ -1893,19 +1933,21 @@ class EditSheet @JvmOverloads constructor(
     }
 
     /** 切换阴影 / 中间调 / 高光分区：不重走整页 switchTab，控件与高清细节原地刷新 */
-    private fun selectToneZone(z: Int) {
+    private fun selectToneZone(z: Int, showHint: Boolean = true) {
         if (!tab.isTone || z !in 0..2) return
-        toneWheel.cancelInteraction()
-        hideToneReadout(immediate = true)
         val changed = toneZone != z
-        toneZone = z
-        updateToneZoneVisual()
-        syncToneControls()
-        // 每次点击或按住分区都触发对应分区颜色标识（重复点当前分区也重新播放）
-        previewView.showToneZoneHint(z)
-        prepareCompareBaseline()
-        previewView.scheduleDetailRefresh()
-        if (changed) haptic()
+        if (changed) {
+            toneWheel.cancelInteraction()
+            hideToneReadout(immediate = true)
+            toneZone = z
+            updateToneZoneVisual()
+            syncToneControls()
+            prepareCompareBaseline()
+            previewView.scheduleDetailRefresh()
+            haptic()
+        }
+        // 非按住路径（如无障碍点击）仍按原样短暂显示分区反色区域
+        if (showHint) previewView.showToneZoneHint(z)
     }
 
     private fun resetToneHistory() {
@@ -2071,6 +2113,7 @@ class EditSheet @JvmOverloads constructor(
             updateToneZoneVisual()
             updateToneHistoryButtons()
             syncToneControls()
+            post { positionToneReadout() }
             if (changed) previewView.showToneZoneHint(toneZone)
             if (!crop.isIdentity) onDetailTabShown?.invoke()
             previewView.scheduleDetailRefresh()
@@ -3447,7 +3490,7 @@ class EditSheet @JvmOverloads constructor(
         private var lastFocusX = 0f
         private var lastFocusY = 0f
         private val maxZoom = 64f
-        // 进入三路影调时的区域提示：对应分区的像素质点用半透明红色盖在图上，短暂停留后快速淡出
+        // 进入三路影调时的区域提示：对应分区的像素做反色，短暂停留后快速淡出；按住分区按钮时持续显示
         private val zoneHintPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
         private var zoneHintBmp: Bitmap? = null
         private var zoneHintSrc: Bitmap? = null
@@ -3699,11 +3742,15 @@ class EditSheet @JvmOverloads constructor(
             }
         }
 
-        /** 进入阴影 / 中间调 / 高光页时，短暂用对应颜色（蓝 / 红 / 黄）标出当前影调实际作用的像素区域 */
-        fun showToneZoneHint(zone: Int) {
-            val z = zone.coerceIn(0, 2)
-            zoneHintAnim?.cancel()
+        private fun stopZoneHintAnim() {
+            val a = zoneHintAnim
             zoneHintAnim = null
+            a?.cancel()
+        }
+
+        private fun prepareToneZoneHint(zone: Int) {
+            val z = zone.coerceIn(0, 2)
+            stopZoneHintAnim()
             if (zoneHintZone != z) {
                 zoneHintBmp?.takeIf { !it.isRecycled }?.recycle()
                 zoneHintBmp = null
@@ -3712,8 +3759,21 @@ class EditSheet @JvmOverloads constructor(
             zoneHintZone = z
             zoneHintAlpha = 1f
             invalidate()
-            val a = ValueAnimator.ofFloat(1f, 0f)
-            a.startDelay = 340L
+        }
+
+        private fun fadeToneZoneHint(startDelay: Long) {
+            stopZoneHintAnim()
+            val from = zoneHintAlpha
+            if (from <= 0.001f) {
+                zoneHintAlpha = 0f
+                zoneHintBmp?.takeIf { !it.isRecycled }?.recycle()
+                zoneHintBmp = null
+                zoneHintSrc = null
+                invalidate()
+                return
+            }
+            val a = ValueAnimator.ofFloat(from, 0f)
+            a.startDelay = startDelay
             a.duration = 380L
             a.interpolator = Curves.Decel
             a.addUpdateListener { anim ->
@@ -3736,13 +3796,29 @@ class EditSheet @JvmOverloads constructor(
             a.start()
         }
 
+        /** 进入影调页或切换分区时，短暂反色标出当前影调实际作用的像素区域 */
+        fun showToneZoneHint(zone: Int) {
+            prepareToneZoneHint(zone)
+            fadeToneZoneHint(340L)
+        }
+
+        /** 按住阴影 / 中间调 / 高光按钮期间：反色区域持续显示，不自动淡出 */
+        fun holdToneZoneHint(zone: Int) {
+            prepareToneZoneHint(zone)
+        }
+
+        /** 松手：停留一小段可读时间后淡出 */
+        fun releaseToneZoneHint() {
+            fadeToneZoneHint(300L)
+        }
+
         fun cancelToneZoneHint() {
-            zoneHintAnim?.cancel()
-            zoneHintAnim = null
+            stopZoneHintAnim()
             zoneHintAlpha = 0f
             zoneHintBmp?.takeIf { !it.isRecycled }?.recycle()
             zoneHintBmp = null
             zoneHintSrc = null
+            invalidate()
         }
 
         private fun zoneSmoother(e0: Float, e1: Float, x: Float): Float {
@@ -3750,7 +3826,7 @@ class EditSheet @JvmOverloads constructor(
             return t * t * t * (t * (t * 6f - 15f) + 10f)
         }
 
-        /** 按与成片相同的 C2 三区权重生成低分辨率分区提示蒙版（阴影蓝 / 中间调红 / 高光黄），叠加时按同一图片矩阵放大对齐 */
+        /** 按与成片相同的 C2 三区权重生成低分辨率分区蒙版：白色 + 权重透明度，配合 DIFFERENCE 只做反色、不染色 */
         private fun buildToneZoneMask(src: Bitmap, zone: Int): Bitmap? {
             if (src.isRecycled || src.width <= 0 || src.height <= 0) return null
             val maxSide = 144
@@ -3770,12 +3846,7 @@ class EditSheet @JvmOverloads constructor(
                 val v = i / 255f
                 if (v <= 0.04045f) v / 12.92f else Math.pow(((v + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
             }
-            val tint = when (zone) {
-                0 -> 0xFF007AFF.toInt()
-                1 -> 0xFF3B30.toInt()
-                else -> 0xFFFFCC00.toInt()
-            }
-            val maxAlpha = 124
+            val maxAlpha = 255
             for (i in px.indices) {
                 val c = px[i]
                 val r = lin[(c shr 16) and 255]
@@ -3793,7 +3864,7 @@ class EditSheet @JvmOverloads constructor(
                     else -> t1 * t2
                 }
                 val a = (w * maxAlpha).roundToInt().coerceIn(0, 255)
-                px[i] = if (a <= 1) 0 else (a shl 24) or (tint and 0x00FFFFFF)
+                px[i] = if (a <= 1) 0 else (a shl 24) or 0x00FFFFFF
             }
             val out = Bitmap.createBitmap(mw, mh, Bitmap.Config.ARGB_8888)
             out.setPixels(px, 0, mw, 0, 0, mw, mh)
@@ -3821,7 +3892,10 @@ class EditSheet @JvmOverloads constructor(
             val mm = Matrix()
             if (!mm.setPolyToPoly(srcPts, 0, dstPts, 0, 4)) return
             zoneHintPaint.alpha = (zoneHintAlpha * 255f).roundToInt().coerceIn(0, 255)
+            // 用 DIFFERENCE 对蒙版覆盖的现有画面直接反色，边界按权重平滑过渡，不叠加任何色调
+            zoneHintPaint.blendMode = BlendMode.DIFFERENCE
             canvas.drawBitmap(mask, mm, zoneHintPaint)
+            zoneHintPaint.blendMode = null
         }
 
         fun resetDetail() {

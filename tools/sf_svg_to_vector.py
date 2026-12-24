@@ -267,6 +267,10 @@ def main():
              'info.circle': 26, 'heart': 26, 'heart.fill': 26, 'trash': 26,
              # 回收站查看器里的「恢复」，和上面三颗同一档 26dp 光学框
              'arrow.uturn.backward': 26,
+             # 影调页撤销/重做：两颗都是官方 SF Symbols 模板，同一档 26dp 光学框
+             'arrow.uturn.forward': 26,
+             # 底栏「影调」：半明半暗圆，表达明暗影调
+             'circle.lefthalf.filled': 24,
              # 「添加到精选集」：查看器底栏 / 图库多选共用这一颗，同样 26dp 框
              'plus.circle': 26,
              # 查看器底栏那几颗的"细一档"版本（Ultralight 字重），只给底栏用
@@ -290,6 +294,8 @@ def main():
              'info.circle': 'ic_info_sf', 'heart': 'ic_heart_sf', 'heart.fill': 'ic_heart_fill_sf',
              'trash': 'ic_trash_sf',
              'arrow.uturn.backward': 'ic_restore_sf',
+             'arrow.uturn.forward': 'ic_redo_sf',
+             'circle.lefthalf.filled': 'ic_tone_half_sf',
              'plus.circle': 'ic_plus_circle_sf',
              'square.and.arrow.up': 'ic_share_sf', 'photo.stack': 'ic_photo_stack',
              'photo.fill.on.rectangle.fill': 'ic_tab_gallery_fill',
