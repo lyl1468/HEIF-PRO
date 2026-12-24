@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
+import android.content.res.Configuration
 import android.database.ContentObserver
 import android.graphics.Color
 import android.graphics.Insets
@@ -705,11 +706,8 @@ class GalleryActivity : Activity() {
         super.onResume()
         viewerOpening = false
         if (::grid.isInitialized) grid.removeCallbacks(viewerOpenUnlock)
-        // 跟随系统：在后台时系统深浅色被切换过，回来就地渐变换肤，不重建、不丢滚动位置。
-        // 也要比对 appliedDark：查看器里可能已经先把全局 Theme 同步成新档，这里不能漏掉补换肤
-        if (Theme.refreshSystem(this) || appliedDark != Theme.isDark) {
-            crossfadeTheme()
-        }
+        // 跟随系统：系统深浅色变化（前台 onConfigurationChanged / 后台回来 onResume）就地换肤
+        syncSystemTheme()
         if (awaitingAllFiles && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
             android.os.Environment.isExternalStorageManager()
         ) {
@@ -2672,15 +2670,43 @@ class GalleryActivity : Activity() {
         exitSelection()
     }
 
+    /**
+     * 跟随系统时的深浅同步。
+     *
+     * 系统改档后 Activity 不重建（manifest 声明了 uiMode 自行处理），前台必须靠
+     * [onConfigurationChanged] 主动换肤，不能只等 onResume。
+     */
+    private fun syncSystemTheme() {
+        if (!::panel.isInitialized) return
+        val pending = Theme.appearance == Appearance.SYSTEM &&
+            Theme.resolve(this, Appearance.SYSTEM) != Theme.isDark
+        if (pending) {
+            // 旧帧还在（全局 Theme 尚未变更）：先拍旧帧，再切主题做交叉淡化
+            crossfadeTheme { Theme.refreshSystem(this) }
+        } else if (appliedDark != Theme.isDark) {
+            // 全局主题已被查看器先同步过，这里抓不到纯旧帧；直接刷成新主题，
+            // 返回相册的过程本身就在转场里，硬切不显眼，也避免拍出半新半旧的画面
+            refreshThemeViews()
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        syncSystemTheme()
+    }
+
     /** 切档：先落盘并更新内存主题，再就地换肤（深浅没变就只重绘） */
     private fun applyAppearance(a: Appearance) {
-        val darkChanged = Theme.resolve(this, a) != Theme.isDark
-        Theme.apply(this, prefs, a)
-        if (darkChanged) {
+        val nextDark = Theme.resolve(this, a)
+        if (nextDark != Theme.isDark) {
             // 整屏淡化期间胶囊先别动，等旧帧淡完再滑，免得新旧两帧各有一颗
             panel.holdPill()
-            crossfadeTheme()
+            // 先把旧主题整屏拍下来，再切全局主题并重刷视图：
+            // 若先切 Theme 再抓帧，GridView.onDraw 会按新调色板画格子，而 root 底色还是旧的，
+            // 抓出来的"旧帧"夹着新旧两套颜色，淡化时就是一条条格线在闪
+            crossfadeTheme { Theme.apply(this, prefs, a) }
         } else {
+            Theme.apply(this, prefs, a)
             refreshThemeViews()
         }
     }
@@ -2691,11 +2717,12 @@ class GalleryActivity : Activity() {
      * 不走 recreate —— 网格滚动位置、下拉回弹、面板开合状态全部原样保留；
      * 渐变只是新旧两帧之间的一次交叉淡化，不动任何手势 / 解码状态。
      */
-    private fun crossfadeTheme() {
+    private fun crossfadeTheme(switchTheme: () -> Unit) {
         val root = findViewById<ViewGroup>(R.id.root)
         val w = root.width
         val h = root.height
         if (w <= 0 || h <= 0) {
+            switchTheme()
             refreshThemeViews()
             panel.releasePill()
             return
@@ -2716,6 +2743,7 @@ class GalleryActivity : Activity() {
         val snap = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
         android.graphics.Canvas(snap).let { root.draw(it) }
 
+        switchTheme()
         refreshThemeViews()
 
         val overlay = android.widget.ImageView(this).apply {
@@ -2729,8 +2757,8 @@ class GalleryActivity : Activity() {
         }
         root.addView(overlay)
         themeOverlay = overlay
-        overlay.animate().alpha(0f).setDuration(280)
-            .setInterpolator(Curves.Decel)
+        overlay.animate().alpha(0f).setDuration(300)
+            .setInterpolator(Curves.Soft)
             .withEndAction {
                 if (themeOverlay === overlay) themeOverlay = null
                 root.removeView(overlay)

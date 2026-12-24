@@ -542,7 +542,16 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
             if (::chipLive.isInitialized) chipLive.refreshTheme()
             if (::filterSheet.isInitialized) filterSheet.refreshTheme()
             if (::editSheet.isInitialized) editSheet.refreshTheme()
-            if (videoActive) applyVideoBackdrop(!chromeVisible, animate = false)
+            if (videoActive) {
+                applyVideoBackdrop(!chromeVisible, animate = false)
+            } else if (::scrim.isInitialized) {
+                // 查看器整屏底色跟着新主题走；沉浸态仍是纯黑
+                val bg = if (immersive) Color.BLACK else Palette.BG
+                scrimColor = bg
+                scrim.setBackgroundColor(bg)
+                if (windowOpaque) window.setBackgroundDrawable(ColorDrawable(bg))
+                if (::chrome.isInitialized) setSystemBarsVisible(chromeVisible)
+            }
         }
         if (!::sheet.isInitialized) return
         val h = resources.displayMetrics.heightPixels.toFloat()
