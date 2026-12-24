@@ -138,6 +138,10 @@ class EditSheet @JvmOverloads constructor(
     var onToneChanged: ((ToneSettings, Boolean) -> Unit)? = null
     /** 进入滤镜 / 影调页：裁剪后提前解一份高分辨率裁切底图，拖动时不再靠低清底图放大 */
     var onDetailTabShown: (() -> Unit)? = null
+    /** 请求生成当前页「参数归零」对比基准：sel/inten/tone 为归零后的状态，key 用于防止过期结果覆盖 */
+    var onCompareBaselineRequest: ((sel: Int, inten: Int, tone: ToneSettings, key: String) -> Unit)? = null
+    /** 切换页面 / 关闭时取消尚未完成的对比基准渲染 */
+    var onCompareBaselineCancel: (() -> Unit)? = null
 
     private val main = Handler(Looper.getMainLooper())
     private val thumbWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "edit-thumb") }
@@ -219,17 +223,19 @@ class EditSheet @JvmOverloads constructor(
     private var filteredOwned = false
     private var filterPreviewOwned = false
     /**
-     * 当前编辑页的「原图」对比基准：进入本页那一刻的完整画面快照（含此前的裁剪/旋转/滤镜/影调）。
-     * 非空时按已框好的输出图等比绘制；为空时回落到 baseBmp + compareBaseCrop（尚无任何滤镜/影调效果时）。
+     * 当前编辑页「原图」的对比基准：只把当前页参数归零后的效果
+     * （滤镜页＝无滤镜；阴影/中间调/高光页＝只归零当前这一路，其余参数、滤镜、裁剪保持）。
+     * 非空时按已渲染好的输出图显示；为空且 ready 时回落到 baseBmp + compareBaseCrop。
      */
     private var compareBaseBmp: Bitmap? = null
     private var compareBaseCrop = CropState()
-    private var compareBasePending = false
-    private var compareBaseEntrySel = 0
-    private var compareBaseEntryInt = 100
-    private var compareBaseEntryTone = ToneSettings()
+    private var compareBaseKey: String? = null
+    private var compareBaseLoadingKey: String? = null
+    private var compareBaseReady = false
 
     private var comparing = false
+    /** 真正可以显示对比基线（按下原图且基准已就绪） */
+    private val compareShowing: Boolean get() = comparing && compareBaseReady
     private var baseThumb: Bitmap? = null
     private var sdrThumb: Bitmap? = null
     /** 当前照片是 HDR 时才提供 SDR 滤镜芯片 */
@@ -893,7 +899,6 @@ class EditSheet @JvmOverloads constructor(
         tone = if (toneAvailable) initialTone else ToneSettings()
         preTone = tone
         clearCompareBaseline()
-        prepareCompareBaseline()
         syncToneControls()
         updateToneTabVisibility()
         linearSource = null
@@ -907,6 +912,7 @@ class EditSheet @JvmOverloads constructor(
         updateToolButtons(false)
         buildChips(selection)
         switchTab(EditTab.FILTER, animate = false)
+        prepareCompareBaseline()
         refreshTheme()
         updateDoneState()
         visibility = VISIBLE
@@ -1126,108 +1132,78 @@ class EditSheet @JvmOverloads constructor(
 
     // ------------------------------------------------------------------ 外部预览回调
 
-    private fun copySnapshot(src: Bitmap?): Bitmap? {
-        if (src == null || src.isRecycled) return null
-        return runCatching {
-            if (src.config == Bitmap.Config.RGBA_F16) src.copy(Bitmap.Config.RGBA_F16, false)
-            else src.copy(Bitmap.Config.ARGB_8888, false)
-        }.getOrNull()
+    private fun compareDesiredParams(): Triple<Int, Int, ToneSettings>? = when (tab) {
+        EditTab.FILTER -> Triple(0, 0, tone)
+        EditTab.SHADOW, EditTab.MIDTONE, EditTab.HIGHLIGHT ->
+            Triple(selection, intensity, tone.resetZone(tab.zoneIndex))
+        else -> null
+    }
+
+    private fun compareKeyFor(sel: Int, inten: Int, t: ToneSettings, stateCrop: CropState): String =
+        "$sel|$inten|${t.encode()}|$stateCrop"
+
+    private fun releaseCompareBase(notifyCancel: Boolean) {
+        compareBaseBmp?.takeIf { !it.isRecycled }?.recycle()
+        compareBaseBmp = null
+        compareBaseKey = null
+        compareBaseLoadingKey = null
+        compareBaseReady = false
+        compareBaseCrop = crop
+        if (notifyCancel) onCompareBaselineCancel?.invoke()
     }
 
     private fun clearCompareBaseline() {
-        compareBaseBmp?.takeIf { !it.isRecycled }?.recycle()
-        compareBaseBmp = null
-        compareBaseCrop = crop
-        compareBasePending = false
+        if (comparing) previewView.setComparing(false)
+        releaseCompareBase(notifyCancel = true)
     }
 
-    private fun compareStateAtEntry(): Boolean =
-        selection == compareBaseEntrySel && intensity == compareBaseEntryInt &&
-            tone == compareBaseEntryTone && crop == compareBaseCrop
+    /**
+     * 准备当前页的对比基准：把当前页参数归零后重新渲染一张预览。
+     * 基准与当前页正在拖动的参数无关，所以进入页面 / 切页时算一次即可，按住时直接切换显示。
+     */
+    private fun prepareCompareBaseline() {
+        val p = compareDesiredParams()
+        if (p == null) {
+            clearCompareBaseline()
+            return
+        }
+        val key = compareKeyFor(p.first, p.second, p.third, crop)
+        if (key == compareBaseKey && compareBaseReady) return
+        if (key == compareBaseLoadingKey) return
+        releaseCompareBase(notifyCancel = false)
+        compareBaseCrop = crop
+        compareBaseLoadingKey = key
+        onCompareBaselineRequest?.invoke(p.first, p.second, p.third, key)
+    }
 
-    private fun entryHasVisibleEffect(): Boolean =
-        (compareBaseEntrySel > 0 && compareBaseEntryInt > 0) || !compareBaseEntryTone.isNeutral
+    /** 底图 / 线性源更新后强制重算当前页对比基准 */
+    fun refreshCompareBaseline() {
+        if (!isOpen() || tab == EditTab.CROP) return
+        releaseCompareBase(notifyCancel = false)
+        prepareCompareBaseline()
+    }
+
+    /** ViewerActivity 渲染完成后回填对比基准；key 过期则直接丢弃 */
+    fun acceptCompareBaseline(bmp: Bitmap?, key: String, stateCrop: CropState) {
+        if (!isOpen() || compareBaseLoadingKey != key) {
+            bmp?.takeIf { !it.isRecycled }?.recycle()
+            return
+        }
+        compareBaseLoadingKey = null
+        compareBaseKey = key
+        compareBaseCrop = stateCrop
+        compareBaseBmp?.takeIf { !it.isRecycled && it !== bmp }?.recycle()
+        compareBaseBmp = bmp?.takeIf { !it.isRecycled }
+        compareBaseReady = true
+        if (comparing) {
+            previewView.resetDetail()
+            previewView.invalidate()
+        }
+    }
 
     private fun renderCroppedAny(src: Bitmap, state: CropState): Bitmap? =
         if (src.config == Bitmap.Config.RGBA_F16) CropMath.renderCroppedF16(src, state)
         else CropMath.renderCropped(src, state)
-
-    /**
-     * 每进入一个编辑页（滤镜 / 阴影 / 中间调 / 高光）都重设对比基准：
-     * 入口处记录当前全部编辑状态，并尽量立刻抓住当前屏幕对应的画面快照；
-     * 若入口时预览还没算好，则等首帧匹配当前状态的预览到达后再补抓。
-     */
-    private fun prepareCompareBaseline() {
-        clearCompareBaseline()
-        compareBaseEntrySel = selection
-        compareBaseEntryInt = intensity
-        compareBaseEntryTone = tone
-        compareBaseCrop = crop
-        if (!entryHasVisibleEffect()) {
-            // 入口画面就是底图本身：按 baseBmp + compareBaseCrop 直接绘制
-            compareBasePending = false
-            return
-        }
-        val preview = filterPreviewBmp?.takeIf { !it.isRecycled }
-        val full = filteredBmp?.takeIf { !it.isRecycled }
-        val src: Bitmap? = when {
-            preview != null -> preview
-            full != null && crop.isIdentity -> full
-            full != null -> renderCroppedAny(full, crop)
-            else -> null
-        }
-        if (src != null) {
-            val snap = copySnapshot(src)
-            if (src !== preview && src !== full) src.recycle()
-            if (snap != null) {
-                compareBaseBmp = snap
-                compareBasePending = false
-                return
-            }
-        }
-        compareBasePending = true
-    }
-
-    /** 预览到达后：只要本页状态还停留在入口状态，就同步刷新基准快照（让高清帧替换低清帧） */
-    private fun maybeRefreshCompareBase(full: Bitmap?, cropped: Bitmap?) {
-        if (!isOpen() || comparing) return
-        if (!compareStateAtEntry() || !entryHasVisibleEffect()) return
-        val c = cropped?.takeIf { !it.isRecycled }
-        val f = full?.takeIf { !it.isRecycled }
-        val src: Bitmap? = when {
-            c != null -> c
-            f != null && crop.isIdentity -> f
-            f != null && compareBasePending -> renderCroppedAny(f, crop)
-            else -> null
-        }
-        if (src == null) return
-        val cur = compareBaseBmp
-        val snap = copySnapshot(src) ?: return
-        if (src !== f && src !== c) src.recycle()
-        cur?.takeIf { !it.isRecycled }?.recycle()
-        compareBaseBmp = snap
-        compareBasePending = false
-    }
-
-    /** 用户在本页开始改参数前，若基准还在等首帧，先用现有画面把入口状态固定下来，避免被改动后的预览覆盖 */
-    private fun resolvePendingCompareBase() {
-        if (!compareBasePending) return
-        compareBasePending = false
-        if (!entryHasVisibleEffect()) return
-        val preview = filterPreviewBmp?.takeIf { !it.isRecycled }
-        val full = filteredBmp?.takeIf { !it.isRecycled }
-        val src: Bitmap? = when {
-            preview != null -> preview
-            full != null && compareBaseCrop.isIdentity -> full
-            full != null -> renderCroppedAny(full, compareBaseCrop)
-            else -> null
-        }
-        if (src == null) return
-        val snap = copySnapshot(src) ?: return
-        if (src !== preview && src !== full) src.recycle()
-        compareBaseBmp?.takeIf { !it.isRecycled }?.recycle()
-        compareBaseBmp = snap
-    }
 
     /** 裁切/旋转返回滤镜或影调页时，先用旧的完整画面滤镜图按新裁切同步出帧，避免等异步重算时错位/闪烁 */
     private fun rebuildCroppedPreviewFromFull() {
@@ -1305,7 +1281,6 @@ class EditSheet @JvmOverloads constructor(
         if (oldCO && oldC != null && oldC !== filteredBmp && oldC !== filterPreviewBmp && oldC !== oldF && oldC !== baseBmp && !oldC.isRecycled) {
             oldC.recycle()
         }
-        maybeRefreshCompareBase(filteredBmp, filterPreviewBmp)
         previewView.invalidate()
         previewView.scheduleDetailRefresh()
         bumpGlass()
@@ -1325,7 +1300,6 @@ class EditSheet @JvmOverloads constructor(
         if (oldFO && oldF != null && oldF !== filteredBmp && oldF !== filterPreviewBmp && oldF !== baseBmp && !oldF.isRecycled) {
             oldF.recycle()
         }
-        if (filterPreviewBmp?.takeIf { !it.isRecycled } == null) maybeRefreshCompareBase(filteredBmp, null)
         previewView.invalidate()
         previewView.scheduleDetailRefresh()
     }
@@ -1343,7 +1317,6 @@ class EditSheet @JvmOverloads constructor(
         if (oldCO && oldC != null && oldC !== filterPreviewBmp && oldC !== filteredBmp && oldC !== baseBmp && !oldC.isRecycled) {
             oldC.recycle()
         }
-        maybeRefreshCompareBase(filteredBmp, filterPreviewBmp)
         previewView.invalidate()
         previewView.scheduleDetailRefresh()
     }
@@ -1398,7 +1371,7 @@ class EditSheet @JvmOverloads constructor(
     }
 
     private fun displayBmp(): Bitmap? {
-        if (comparing) {
+        if (compareShowing) {
             return compareBaseBmp?.takeIf { !it.isRecycled } ?: baseBmp
         }
         return filteredBmp?.takeIf { !it.isRecycled } ?: baseBmp
@@ -1557,7 +1530,6 @@ class EditSheet @JvmOverloads constructor(
 
     private fun pick(idx: Int, fromStrip: Boolean = false, final: Boolean = true) {
         if (idx == selection) return
-        resolvePendingCompareBase()
         selection = idx
         previewView.onFilterSwitched()
         runCatching { chipViews.firstOrNull { it.sel == idx }?.box?.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
@@ -1913,7 +1885,6 @@ class EditSheet @JvmOverloads constructor(
         if (next.get(z, 2) != hue) next = next.with(z, 2, hue)
         if (next.get(z, 3) != amt) next = next.with(z, 3, amt)
         if (next == tone) return
-        resolvePendingCompareBase()
         tone = next
         commitToneChanged(false)
     }
@@ -1922,16 +1893,18 @@ class EditSheet @JvmOverloads constructor(
         if (!tab.isTone) return
         val z = tab.zoneIndex
         if (tone.get(z, 0) == 0 && tone.get(z, 1) == 0 && tone.get(z, 3) == 0) return
-        resolvePendingCompareBase()
         tone = tone.resetZone(z)
         syncToneControls()
         commitToneChanged(true)
     }
 
-    /** 原图按钮只对比「进入本页前后」：滤镜页看滤镜选择/强度，影调页看影调参数 */
+    /**
+     * 原图按钮只对比「当前页参数归零」：滤镜页看是否有可见滤镜，
+     * 阴影 / 中间调 / 高光页只看当前这一路是否调过。
+     */
     private fun compareActive(): Boolean = when (tab) {
-        EditTab.FILTER -> selection != compareBaseEntrySel || intensity != compareBaseEntryInt
-        EditTab.SHADOW, EditTab.MIDTONE, EditTab.HIGHLIGHT -> tone != compareBaseEntryTone
+        EditTab.FILTER -> selection > 0 && intensity > 0
+        EditTab.SHADOW, EditTab.MIDTONE, EditTab.HIGHLIGHT -> tone.zoneActive(tab.zoneIndex)
         else -> false
     }
 
@@ -3600,13 +3573,14 @@ class EditSheet @JvmOverloads constructor(
 
         fun setComparing(show: Boolean) {
             if (tab == EditTab.CROP) return
+            if (show && !compareActive()) return
             if (comparing == show) return
             comparing = show
             if (show) {
                 main.removeCallbacks(compareHold)
+                if (!compareBaseReady) prepareCompareBaseline()
                 runCatching { performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
             }
-            // 放大状态下对比原图也走 1:1 原图补丁，避免长按查看时发虚
             resetDetail()
             if (needsDetailPatch()) scheduleDetailRefresh()
             invalidate()
@@ -4093,8 +4067,9 @@ class EditSheet @JvmOverloads constructor(
 
         /** 当前滤镜底图在未缩放时适配到预览区的居中矩形（用于缩放边界约束） */
         private fun filterBaseRect(dest: RectF): RectF? {
-            val cropped = if (!comparing) filterPreviewBmp?.takeIf { !it.isRecycled } else null
-            val compareSnap = if (comparing) compareBaseBmp?.takeIf { !it.isRecycled } else null
+            val compareOn = compareShowing
+            val cropped = if (!compareOn) filterPreviewBmp?.takeIf { !it.isRecycled } else null
+            val compareSnap = if (compareOn) compareBaseBmp?.takeIf { !it.isRecycled } else null
             val w: Int
             val h: Int
             if (cropped != null) {
@@ -4103,7 +4078,7 @@ class EditSheet @JvmOverloads constructor(
                 w = compareSnap.width; h = compareSnap.height
             } else {
                 val src = displayBmp() ?: return null
-                val c = if (comparing) compareBaseCrop else crop
+                val c = if (compareOn) compareBaseCrop else crop
                 val o = CropMath.orientedSize(src.width, src.height, c.quarter)
                 val sz = CropMath.outputSize(c, o[0], o[1])
                 w = sz[0]; h = sz[1]
@@ -4653,9 +4628,10 @@ class EditSheet @JvmOverloads constructor(
         private fun drawFilterPreview(canvas: Canvas, src: Bitmap) {
             val dest = filterPreviewArea()
             if (dest.width() <= 1f || dest.height() <= 1f) return
-            val compareSnap = if (comparing) compareBaseBmp?.takeIf { !it.isRecycled } else null
-            val effCrop = if (comparing) compareBaseCrop else crop
-            val cropped = if (!comparing) filterPreviewBmp?.takeIf { !it.isRecycled } else null
+            val compareOn = compareShowing
+            val compareSnap = if (compareOn) compareBaseBmp?.takeIf { !it.isRecycled } else null
+            val effCrop = if (compareOn) compareBaseCrop else crop
+            val cropped = if (!compareOn) filterPreviewBmp?.takeIf { !it.isRecycled } else null
             val fitDraw = cropped != null || compareSnap != null
             val m: Matrix
             val bmp: Bitmap
@@ -4706,7 +4682,7 @@ class EditSheet @JvmOverloads constructor(
                 canvas.clipPath(bmpClip)
             }
             canvas.drawBitmap(bmp, m, bmpPaint)
-            if (!comparing) {
+            if (!compareOn) {
                 val patch = detailBmp?.takeIf { !it.isRecycled }
                 val pSrc = detailSrc
                 // 普通态直接叠当前原图补丁（滤镜/影调处理结果，或无滤镜时的原图）；
@@ -4716,9 +4692,9 @@ class EditSheet @JvmOverloads constructor(
                     if (pm != null) canvas.drawBitmap(patch, pm, bmpPaint)
                 }
             }
-            if (!comparing) drawToneZoneHint(canvas, bmp, m)
+            if (!compareOn) drawToneZoneHint(canvas, bmp, m)
             canvas.restore()
-            if (comparing) {
+            if (compareOn) {
                 val cx = dest.centerX()
                 val ty = dest.top + context.dp(10f)
                 val w = context.dp(64f)

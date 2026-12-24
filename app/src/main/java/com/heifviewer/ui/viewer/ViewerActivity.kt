@@ -1671,6 +1671,13 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         editSheet.onFilterChanged = { sel, inten, final -> onEditFilterChanged(sel, inten, final) }
         editSheet.onToneChanged = { t, final -> onEditToneChanged(t, final) }
         editSheet.onDetailTabShown = { ensureEditCropHi() }
+        editSheet.onCompareBaselineRequest = { sel, inten, t, key ->
+            requestCompareBaseline(sel, inten, t, key)
+        }
+        editSheet.onCompareBaselineCancel = {
+            editCompareGen++
+            pendingCompare = null
+        }
         root.addView(
             editSheet,
             FrameLayout.LayoutParams(
@@ -1749,6 +1756,11 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
     private var editSdrFailed = false
     private var editSdrOnReady: (() -> Unit)? = null
     private var editGen = 0
+    private var editCompareGen = 0
+    private data class PendingCompare(
+        val sel: Int, val inten: Int, val tone: ToneSettings, val key: String, val crop: CropState
+    )
+    private var pendingCompare: PendingCompare? = null
     private var editIsHdr = false
     private var editGainHdr = false
     private var editLinFailed = false
@@ -2680,7 +2692,184 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
                 val cb = editSdrOnReady
                 editSdrOnReady = null
                 cb?.invoke()
+                retryPendingCompare()
             }
+        }
+    }
+
+    // ------------------------------------------------------------------ 原图对比基准（当前页参数归零）
+
+    private fun retryPendingCompare() {
+        val p = pendingCompare ?: return
+        if (!editMode) {
+            pendingCompare = null
+            return
+        }
+        requestCompareBaseline(p.sel, p.inten, p.tone, p.key)
+    }
+
+    private fun deliverCompareBaseline(out: Bitmap?, gen: Int, key: String, stateCrop: CropState) {
+        if (out == null) return
+        if (!editMode || gen != editCompareGen || isFinishing || isDestroyed) {
+            if (!out.isRecycled) out.recycle()
+            return
+        }
+        out.setHasAlpha(false)
+        main.post {
+            if (!editMode || gen != editCompareGen || isFinishing || isDestroyed) {
+                if (!out.isRecycled) out.recycle()
+                return@post
+            }
+            editSheet.acceptCompareBaseline(out, key, stateCrop)
+        }
+    }
+
+    private fun copyOwned(src: Bitmap): Bitmap? = runCatching {
+        if (src.config == Bitmap.Config.RGBA_F16) src.copy(Bitmap.Config.RGBA_F16, false)
+        else src.copy(Bitmap.Config.ARGB_8888, false)
+    }.getOrNull()
+
+    /**
+     * 生成「当前页参数归零」的对比基准：
+     * - 滤镜页：sel=0（无滤镜），保留当前三路影调与裁剪；
+     * - 阴影 / 中间调 / 高光页：只把当前这一路归零，保留其余两路、滤镜与裁剪。
+     */
+    private fun requestCompareBaseline(sel: Int, inten: Int, toneReq: ToneSettings, key: String) {
+        if (!editMode) return
+        val crop = editSheet.currentCrop()
+        val tone = if (editToneAvailable) toneReq else ToneSettings()
+        val hasTone = !tone.isNeutral
+
+        // 无滤镜、无影调：直接回到底图 + 裁剪矩阵显示
+        if ((sel <= 0 || inten <= 0) && !hasTone) {
+            pendingCompare = null
+            editCompareGen++
+            editSheet.acceptCompareBaseline(null, key, crop)
+            return
+        }
+
+        val gen = ++editCompareGen
+        pendingCompare = null
+        val sdrSel = sel == FujiLuts.sdrSelection
+
+        // 1. 原图 + HDR + 影调：在线性 HDR 域调色，与当前预览 / 导出同源
+        if (editIsHdr && sel <= 0 && hasTone && !editLinFailed) {
+            val lin = editLinear
+            if (lin == null) {
+                pendingCompare = PendingCompare(sel, inten, tone, key, crop)
+                return
+            }
+            editPool.execute {
+                if (!editMode || gen != editCompareGen) return@execute
+                val hdrOut = useHdrTonePreview()
+                val out = runCatching {
+                    val hiLin = FujiLuts.scaled(lin, 1600)
+                    val full = (if (hdrOut) ToneGrading.applyLinearPreviewHdr(hiLin, tone)
+                                else ToneGrading.applyLinearPreview(hiLin, tone))
+                        ?: return@runCatching null
+                    if (crop.isIdentity) full else {
+                        val cut = if (hdrOut) CropMath.renderCroppedF16(full, crop)
+                                  else CropMath.renderCropped(full, crop)
+                        if (cut != null && cut !== full) {
+                            full.takeIf { !it.isRecycled }?.recycle()
+                            cut
+                        } else full
+                    }
+                }.getOrNull()
+                deliverCompareBaseline(out, gen, key, crop)
+            }
+            return
+        }
+
+        // 2. 准备底图：HDR + 影调 / SDR 芯片走 SDR 底图，其余走编辑底图
+        val needSdr = editIsHdr && (hasTone || sdrSel)
+        val base = if (needSdr) editSdrCache?.takeIf { !it.isRecycled }
+                   else editBase?.takeIf { !it.isRecycled }
+        if (base == null) {
+            pendingCompare = PendingCompare(sel, inten, tone, key, crop)
+            val uri = uris.getOrNull(index)
+            if (needSdr && uri != null) ensureEditSdrBase(uri)
+            return
+        }
+
+        val hdrTone = editIsHdr && hasTone
+
+        // 3. 无滤镜（含 HDR + 影调、SDR 芯片 + 影调）：只套影调
+        if (sel <= 0 || inten <= 0 || (hdrTone && sdrSel)) {
+            editPool.execute {
+                if (!editMode || gen != editCompareGen) return@execute
+                val out = runCatching {
+                    val src = cachedPreviewBase(base, crop, 1600)
+                    applyTone(src, tone, recycleSrc = false)
+                }.getOrNull()
+                deliverCompareBaseline(out, gen, key, crop)
+            }
+            return
+        }
+
+        // 4. SDR 滤镜芯片、无影调：显示 SDR 底图（保持当前裁剪）
+        if (sdrSel) {
+            editPool.execute {
+                if (!editMode || gen != editCompareGen) return@execute
+                val out = runCatching {
+                    val src = cachedPreviewBase(base, crop, 1600)
+                    copyOwned(src)
+                }.getOrNull()
+                deliverCompareBaseline(out, gen, key, crop)
+            }
+            return
+        }
+
+        val preset = FujiLuts.presets.getOrNull(sel - 1)
+        if (preset == null) {
+            editPool.execute {
+                if (!editMode || gen != editCompareGen) return@execute
+                val out = runCatching { copyOwned(cachedPreviewBase(base, crop, 1600)) }.getOrNull()
+                deliverCompareBaseline(out, gen, key, crop)
+            }
+            return
+        }
+
+        // 5. HDR 无影调滤镜：走线性直通 LUT
+        val lin = if (editIsHdr && !hasTone) editLinear else null
+        if (editIsHdr && !hasTone && lin == null && !editLinFailed) {
+            pendingCompare = PendingCompare(sel, inten, tone, key, crop)
+            return
+        }
+        if (lin != null) {
+            val mixBase = editBase
+            editPool.execute {
+                if (!editMode || gen != editCompareGen) return@execute
+                val out = runCatching {
+                    val lut = FujiLuts.load(this, preset)
+                    val raw = FujiLuts.applyLinear(lin, lut, 1600)
+                    val full = if (inten >= 100 || mixBase == null) raw
+                               else FujiLuts.applyPreviewWithStrength(mixBase, raw, inten)
+                    if (crop.isIdentity) full else {
+                        val cut = CropMath.renderCropped(full, crop)
+                        if (cut != null && cut !== full) {
+                            full.takeIf { !it.isRecycled }?.recycle()
+                            cut
+                        } else full
+                    }
+                }.getOrNull()
+                deliverCompareBaseline(out, gen, key, crop)
+            }
+            return
+        }
+
+        // 6. SDR 滤镜（HDR + 影调也走这条，与预览 / 导出一致）
+        editPool.execute {
+            if (!editMode || gen != editCompareGen) return@execute
+            val out = runCatching {
+                val lut = FujiLuts.load(this, preset)
+                val src = cachedPreviewBase(base, crop, 1600)
+                val raw = FujiLuts.apply(src, lut, 1600)
+                val filtered = if (inten >= 100) raw
+                               else FujiLuts.applyPreviewWithStrength(src, raw, inten)
+                if (hasTone) applyTone(filtered, tone, recycleSrc = true) else filtered
+            }.getOrNull()
+            deliverCompareBaseline(out, gen, key, crop)
         }
     }
 
@@ -3327,6 +3516,8 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
     private fun retriggerEditAfterLinear() {
         if (editSelection > 0 && editIntensity > 0) requestEditPreview(editSelection, editIntensity, true)
         else if (!editTone.isNeutral) requestEditPreview(0, 100, true)
+        if (editMode) editSheet.refreshCompareBaseline()
+        retryPendingCompare()
     }
 
     private fun linearScaled480(lin: FujiLuts.LinearImage): FujiLuts.LinearImage {
@@ -3461,6 +3652,8 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
                                 requestEditPreview(editSelection, editIntensity, true)
                             }
                         }
+                        // 高清裁切底图比预览先到时，对比基准可能还是从整图裁出的低清版本，补算一次
+                        if (editSheet.isDetailTab()) editSheet.refreshCompareBaseline()
                     }
                 }
             },

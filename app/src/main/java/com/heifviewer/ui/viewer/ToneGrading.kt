@@ -62,6 +62,10 @@ data class ToneSettings(
         else -> copy(hLum = 0, hSat = 0, hHue = 0, hAmt = 0)
     }
 
+    /** 该区是否有可见调整（与重置按钮判定保持一致：只看亮度 / 饱和度 / 色相强度） */
+    fun zoneActive(zone: Int): Boolean =
+        get(zone, 0) != 0 || get(zone, 1) != 0 || get(zone, 3) > 0
+
     /** v6：三区 亮度/饱和度/色相/色相强度；兼容读取 v5/v4/v3/v2 */
     fun encode(): String =
         "6,$sLum,$sSat,$sHue,$sAmt,$mLum,$mSat,$mHue,$mAmt,$hLum,$hSat,$hHue,$hAmt"
