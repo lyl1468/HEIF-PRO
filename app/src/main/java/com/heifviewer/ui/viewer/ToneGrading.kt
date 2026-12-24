@@ -182,7 +182,8 @@ object ToneGrading {
         0.46875f, -0.03125f, 0.34375f, -0.15625f
     )
 
-    private val pool = Executors.newFixedThreadPool(4)
+    private val parallelThreads = Runtime.getRuntime().availableProcessors().coerceIn(4, 8)
+    private val pool = Executors.newFixedThreadPool(parallelThreads)
     private val WORK_W: ThreadLocal<FloatArray> = ThreadLocal.withInitial { FloatArray(3) }
 
     /** 从 [src] 生成一张新的 sRGB 影调结果；[src] 不会被修改。 */
@@ -284,6 +285,108 @@ object ToneGrading {
         }
         out.setHasAlpha(false)
         return out
+    }
+
+    /**
+     * 影调拖动瓦片专用：源像素已缓存在 IntArray 里，跳过每帧 Bitmap.getPixels 的 50ms+ 拷贝，
+     * 直接构建预览 LUT → 原生四面体插值 → 生成新帧位图。
+     */
+    @Synchronized
+    fun applyPreviewFromPixels(srcPx: IntArray, w: Int, h: Int, tone: ToneSettings): Bitmap? {
+        if (w <= 0 || h <= 0 || srcPx.size < w * h) return null
+        if (tone.isNeutral) {
+            return runCatching {
+                Bitmap.createBitmap(srcPx, 0, w, w, h, Bitmap.Config.ARGB_8888).also { it.setHasAlpha(false) }
+            }.getOrNull()
+        }
+        val p = Prep(tone)
+        val lut = previewLutBuf ?: LongArray(LUT_N).also { previewLutBuf = it }
+        val coords = LUT_COORD
+        runParallel(LUT_G) { r0, r1 ->
+            val rgb = FloatArray(3)
+            for (ri in r0 until r1) {
+                val cr = coords[ri] shl 16
+                val rBase = ri * LUT_G2
+                for (gi in 0 until LUT_G) {
+                    val cg = cr or (coords[gi] shl 8)
+                    val gBase = rBase + gi * LUT_G
+                    for (bi in 0 until LUT_G) {
+                        val argb = (0xFF shl 24) or cg or coords[bi]
+                        lut[gBase + bi] = grade16(argb, p, rgb)
+                    }
+                }
+            }
+        }
+        val need = w * h
+        val dstPx = previewDstBuf?.takeIf { it.size >= need } ?: IntArray(need).also { previewDstBuf = it }
+        if (toneLutReady) {
+            runParallel(h) { y0, y1 -> applyToneLutNative(srcPx, dstPx, lut, w, h, y0, y1) }
+        } else {
+            runParallel(h) { y0, y1 ->
+                val rgb = FloatArray(3)
+                for (y in y0 until y1) {
+                    val base = y * w
+                    for (x in 0 until w) {
+                        dstPx[base + x] = grade(srcPx[base + x], x, y, p, true, rgb)
+                    }
+                }
+            }
+        }
+        return runCatching {
+            Bitmap.createBitmap(dstPx, 0, w, w, h, Bitmap.Config.ARGB_8888).also { it.setHasAlpha(false) }
+        }.getOrNull()
+    }
+
+    /** 写入复用的 ARGB_8888 输出位图（双缓冲），避免每帧分配 4MB 位图造成 GC 抖动 */
+    @Synchronized
+    fun applyPreviewFromPixelsInto(srcPx: IntArray, w: Int, h: Int, tone: ToneSettings, dst: Bitmap): Boolean {
+        if (dst.isRecycled || dst.width != w || dst.height != h || dst.config != Bitmap.Config.ARGB_8888) return false
+        if (w <= 0 || h <= 0 || srcPx.size < w * h) return false
+        if (tone.isNeutral) {
+            return runCatching {
+                dst.setPixels(srcPx, 0, w, 0, 0, w, h)
+                dst.setHasAlpha(false)
+                true
+            }.getOrDefault(false)
+        }
+        val p = Prep(tone)
+        val lut = previewLutBuf ?: LongArray(LUT_N).also { previewLutBuf = it }
+        val coords = LUT_COORD
+        runParallel(LUT_G) { r0, r1 ->
+            val rgb = FloatArray(3)
+            for (ri in r0 until r1) {
+                val cr = coords[ri] shl 16
+                val rBase = ri * LUT_G2
+                for (gi in 0 until LUT_G) {
+                    val cg = cr or (coords[gi] shl 8)
+                    val gBase = rBase + gi * LUT_G
+                    for (bi in 0 until LUT_G) {
+                        val argb = (0xFF shl 24) or cg or coords[bi]
+                        lut[gBase + bi] = grade16(argb, p, rgb)
+                    }
+                }
+            }
+        }
+        val need = w * h
+        val dstPx = previewDstBuf?.takeIf { it.size >= need } ?: IntArray(need).also { previewDstBuf = it }
+        if (toneLutReady) {
+            runParallel(h) { y0, y1 -> applyToneLutNative(srcPx, dstPx, lut, w, h, y0, y1) }
+        } else {
+            runParallel(h) { y0, y1 ->
+                val rgb = FloatArray(3)
+                for (y in y0 until y1) {
+                    val base = y * w
+                    for (x in 0 until w) {
+                        dstPx[base + x] = grade(srcPx[base + x], x, y, p, true, rgb)
+                    }
+                }
+            }
+        }
+        return runCatching {
+            dst.setPixels(dstPx, 0, w, 0, 0, w, h)
+            dst.setHasAlpha(false)
+            true
+        }.getOrDefault(false)
     }
 
     /** 原地写回（只用于自己新生成的 ARGB_8888 sRGB 位图）；参数全 0 时直接返回。 */
@@ -532,7 +635,7 @@ object ToneGrading {
     }
 
     private inline fun runParallel(h: Int, crossinline block: (Int, Int) -> Unit) {
-        val threads = 4
+        val threads = parallelThreads
         val band = (h + threads - 1) / threads
         val latch = CountDownLatch(threads)
         for (t in 0 until threads) {

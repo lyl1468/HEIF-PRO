@@ -1688,7 +1688,10 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         editSheet.setInsets(insetTopPx, insetBottomPx)
         editSheet.bindGlass()
         editSheet.onDetailRequest = { src, dw, dh, seq, raw -> requestEditDetail(src, dw, dh, seq, raw) }
-        editSheet.onDetailCancel = { editDetailGen++ }
+        editSheet.onDetailCancel = {
+            editDetailGen++
+            cancelTonePatchSession()
+        }
     }
 
     // ------------------------------------------------------------------ 滤镜编辑（富士滤镜 demo）
@@ -1717,7 +1720,10 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
     }
     /** 放大后的高清补丁套 LUT：在后台线程做，不能卡主线程手势/绘制 */
     private val filterPatchPool = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
-        Thread(r, "fuji-patch")
+        Thread({
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
+            r.run()
+        }, "fuji-patch")
     }
     private val filterPrefs by lazy { getSharedPreferences("viewer", MODE_PRIVATE) }
     /** 当前预览画面上挂的是哪张渲染结果 + 对应编号（-1 = 没有/已过期） */
@@ -1776,6 +1782,36 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
     }
     private var editSdrCache: Bitmap? = null
     private var editDetailGen = 0
+
+    // 三路影调连续拖动：可见视口高清瓦片会话（缓存无影调底片，每帧只重套影调，latest-wins）
+    private class TonePatchSession(
+        val uriStr: String,
+        val src: android.graphics.Rect, val dw: Int, val dh: Int, val seq: Int,
+        val crop: CropState, val sel: Int, val inten: Int,
+        val rawKey: String,
+        val hdrLinear: Boolean,
+        val decodeSdr: Boolean, val hlg: Boolean, val gain: Boolean,
+        val fPeak: Float, val fGamut: Int,
+        val preset: FujiPreset?
+    )
+    private var tonePatchSession: TonePatchSession? = null
+    private var tonePatchToken = 0
+    private var tonePatchRaw: Bitmap? = null
+    private var tonePatchRawPx: IntArray? = null
+    private var tonePatchRawPxW = 0
+    private var tonePatchRawPxH = 0
+    private var tonePatchRawKey = ""
+    private var tonePatchPreparing = false
+    private var tonePatchPreparingToken = 0
+    private var tonePatchRendering = false
+    private var tonePatchPending = false
+    private val tonePatchTrash = ArrayList<Bitmap>()
+    // SDR 影调瓦片双缓冲输出，避免每帧分配 4MB 位图
+    private val tonePatchOutBufs = arrayOfNulls<Bitmap>(2)
+    private var tonePatchOutW = 0
+    private var tonePatchOutH = 0
+    private var tonePatchShownOut: Bitmap? = null
+    private val tonePatchRetiredOut = ArrayList<Bitmap>()
 
     // 裁剪后的高分辨率底图（未套滤镜 / 影调）：从原图直接解当前裁剪区域，避免拿 1600 整图裁出几百像素再放大。
     // 发布在主线程，读取/回收在 editPool 线程串行执行。
@@ -2888,10 +2924,14 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         }
         editTone = tone
         if (final) {
-            // 松手：完整重算 480/1600 并更新裁切页用的完整底图；此时才走一次滤镜链路
+            // 松手：让当前高清瓦片用最终参数出最后一帧，再完整重算 480/1600
+            requestTonePatchFrame()
             requestEditPreview(editSelection, editIntensity, true)
         } else {
-            requestTonePreviewFast(tone)
+            // 视口高清瓦片已覆盖可见区域时，不再同时重算整张低清快帧，避免抢 CPU 掉帧
+            if (tonePatchSession == null) requestTonePreviewFast(tone)
+            // 手指持续不离开屏幕：只对缓存的视口高清底片重套影调，保持细节清晰跟手
+            requestTonePatchFrame()
         }
     }
 
@@ -3366,10 +3406,319 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         }
     }
 
+    /** 影调拖动会话：只解一次视口无影调底片，之后每帧只重套影调，latest-wins 合并请求 */
+    private fun startTonePatchSession(uri: Uri, src: android.graphics.Rect, dw: Int, dh: Int, seq: Int) {
+        if (!editMode) return
+        val sel = editSelection
+        val inten = editIntensity
+        val crop = editSheet.currentCrop()
+        val sdrSel = sel == FujiLuts.sdrSelection
+        val noFilter = sel <= 0 || inten <= 0 || sdrSel
+        val preset = if (sel > 0 && inten > 0 && !sdrSel) FujiLuts.presets.getOrNull(sel - 1) else null
+        if (!noFilter && preset == null) return
+        // 与现有预览一致：HDR 原图无滤镜在 HDR 线性域调色；其余（SDR / 滤镜 / SDR 芯片）用 SDR 底片
+        val hdrLinear = editIsHdr && noFilter && !sdrSel && !editLinFailed
+        val decodeSdr = !hdrLinear
+        val hlg = hdrLinear && !editGainHdr
+        val gain = hdrLinear && editGainHdr
+        val fPeak = when {
+            hlg -> HeifLoader.filterLinearPeak(this, uri)
+            gain -> HeifLoader.FILTER_GAIN_PEAK
+            else -> -1f
+        }
+        val fGamut = when {
+            hlg -> FujiLuts.GAMUT_F
+            gain -> HeifLoader.gainMapGamut(this, uri)
+            else -> FujiLuts.GAMUT_709
+        }
+        val rawKey = "${uri}|$editSrcW|$editSrcH|$crop|$sel|$inten|$editIsHdr|$editGainHdr|$editLinFailed|" +
+            "${if (hdrLinear) "lin" else "sdr"}|${src.left},${src.top},${src.right},${src.bottom}|${dw}x${dh}"
+        val session = TonePatchSession(
+            uri.toString(), android.graphics.Rect(src), dw, dh, seq, crop, sel, inten, rawKey,
+            hdrLinear, decodeSdr, hlg, gain, fPeak, fGamut, preset
+        )
+        tonePatchToken++
+        editDetailGen++
+        tonePatchPreparingToken++
+        tonePatchPreparing = false
+        tonePatchSession = session
+        tonePatchPending = true
+        pumpTonePatch()
+    }
+
+    private fun endTonePatchSession() {
+        tonePatchToken++
+        tonePatchSession = null
+        tonePatchPending = false
+        tonePatchPreparingToken++
+        tonePatchPreparing = false
+    }
+
+    private fun cancelTonePatchSession() {
+        endTonePatchSession()
+        tonePatchShownOut = null
+    }
+
+    private fun ensureTonePatchOutBuffer(w: Int, h: Int): Bitmap? {
+        if (w <= 0 || h <= 0) return null
+        if (tonePatchOutW != w || tonePatchOutH != h ||
+            tonePatchOutBufs[0]?.isRecycled != false || tonePatchOutBufs[1]?.isRecycled != false) {
+            for (b in tonePatchOutBufs) if (b != null && !b.isRecycled) tonePatchRetiredOut.add(b)
+            tonePatchOutBufs[0] = null
+            tonePatchOutBufs[1] = null
+            val a = runCatching { Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888) }.getOrNull() ?: return null
+            val b = runCatching { Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888) }.getOrNull()
+            if (b == null) { a.recycle(); return null }
+            tonePatchOutBufs[0] = a
+            tonePatchOutBufs[1] = b
+            tonePatchOutW = w
+            tonePatchOutH = h
+            tonePatchShownOut = null
+        }
+        val a = tonePatchOutBufs[0]!!
+        val b = tonePatchOutBufs[1]!!
+        return if (tonePatchShownOut === a) b else a
+    }
+
+    private fun recycleTonePatchOutBuffers() {
+        // 渲染线程可能仍在使用复用缓冲：退出瞬间先转入回收队列，等在途帧结束后统一回收
+        val defer = tonePatchRendering
+        for (b in tonePatchOutBufs) if (b != null && !b.isRecycled) {
+            if (defer) tonePatchTrash.add(b) else b.recycle()
+        }
+        tonePatchOutBufs[0] = null
+        tonePatchOutBufs[1] = null
+        tonePatchOutW = 0
+        tonePatchOutH = 0
+        tonePatchShownOut = null
+        for (b in tonePatchRetiredOut) if (!b.isRecycled) {
+            if (defer) tonePatchTrash.add(b) else b.recycle()
+        }
+        tonePatchRetiredOut.clear()
+        if (!defer) drainTonePatchTrash()
+    }
+
+    private fun clearTonePatchCache() {
+        endTonePatchSession()
+        val old = tonePatchRaw
+        tonePatchRaw = null
+        tonePatchRawPx = null
+        tonePatchRawPxW = 0
+        tonePatchRawPxH = 0
+        tonePatchRawKey = ""
+        recycleTonePatchBitmapSoon(old)
+        drainTonePatchTrash()
+    }
+
+    private fun recycleTonePatchBitmapSoon(bmp: Bitmap?) {
+        if (bmp == null || bmp.isRecycled) return
+        if (tonePatchRendering) tonePatchTrash.add(bmp) else bmp.recycle()
+    }
+
+    private fun drainTonePatchTrash() {
+        if (tonePatchRendering) return
+        for (b in tonePatchTrash) if (!b.isRecycled) b.recycle()
+        tonePatchTrash.clear()
+    }
+
+    private fun installTonePatchRaw(bmp: Bitmap, key: String) {
+        val existing = tonePatchRaw
+        if (tonePatchRawKey == key && existing != null && !existing.isRecycled) {
+            if (!bmp.isRecycled) bmp.recycle()
+            return
+        }
+        recycleTonePatchBitmapSoon(existing)
+        tonePatchRawPx = null
+        tonePatchRawPxW = 0
+        tonePatchRawPxH = 0
+        tonePatchRaw = bmp
+        tonePatchRawKey = key
+    }
+
+    /** ARGB 底片缓存为像素数组：之后每帧跳过 Bitmap.getPixels 的 50ms+ 拷贝 */
+    private fun installTonePatchPixels(px: IntArray, w: Int, h: Int, key: String) {
+        if (tonePatchRawKey == key && tonePatchRawPx != null && tonePatchRawPxW == w && tonePatchRawPxH == h) return
+        recycleTonePatchBitmapSoon(tonePatchRaw)
+        tonePatchRaw = null
+        tonePatchRawPx = px
+        tonePatchRawPxW = w
+        tonePatchRawPxH = h
+        tonePatchRawKey = key
+    }
+
+    /** 手指每次移动都调用：只标记有最新影调待出帧，单帧在途 + 完成后再出最新帧 */
+    private fun requestTonePatchFrame() {
+        if (tonePatchSession == null) return
+        tonePatchPending = true
+        pumpTonePatch()
+    }
+
+    private fun pumpTonePatch() {
+        val session = tonePatchSession ?: return
+        if (!editMode || tonePatchPreparing || tonePatchRendering) return
+        val rawBmp = tonePatchRaw
+        val rawPx = tonePatchRawPx
+        val rawReady = tonePatchRawKey == session.rawKey && if (session.hdrLinear) {
+            rawBmp != null && !rawBmp.isRecycled
+        } else {
+            rawPx != null && rawPx.size >= tonePatchRawPxW * tonePatchRawPxH
+        }
+        if (!rawReady) {
+            prepareTonePatchRaw(session)
+            return
+        }
+        tonePatchPending = false
+        tonePatchRendering = true
+        val token = tonePatchToken
+        val tone = if (editToneAvailable) editTone else ToneSettings()
+        val rawW = tonePatchRawPxW
+        val rawH = tonePatchRawPxH
+        val targetBuf = if (rawPx != null) ensureTonePatchOutBuffer(rawW, rawH) else null
+        filterPatchPool.execute {
+            val out = runCatching { renderTonePatchFrame(rawBmp, rawPx, rawW, rawH, tone, session, targetBuf) }.getOrNull()
+            main.post {
+                tonePatchRendering = false
+                val cur = tonePatchSession
+                val valid = out != null && !out.isRecycled && editMode && token == tonePatchToken &&
+                    cur === session && !isFinishing && !isDestroyed &&
+                    editSheet.currentCrop() == session.crop &&
+                    editSheet.currentSelection() == session.sel &&
+                    editSheet.currentIntensity() == session.inten &&
+                    editSheet.isDetailTab()
+                if (out != null && !out.isRecycled) {
+                    val reusable = out === targetBuf
+                    if (valid) {
+                        editSheet.setDetailPatch(out, session.src, session.dw, session.dh, session.seq, session.sel, false, owned = !reusable)
+                        if (reusable) tonePatchShownOut = out
+                    } else if (!reusable) {
+                        out.recycle()
+                    }
+                }
+                drainTonePatchTrash()
+                if (tonePatchPending) pumpTonePatch()
+            }
+        }
+    }
+
+    private fun renderTonePatchFrame(
+        rawBmp: Bitmap?, rawPx: IntArray?, rawW: Int, rawH: Int,
+        tone: ToneSettings, session: TonePatchSession, targetBuf: Bitmap?
+    ): Bitmap? {
+        if (session.hdrLinear && rawBmp != null && !rawBmp.isRecycled) {
+            if (rawBmp.config == Bitmap.Config.RGBA_F16) {
+                val copy = rawBmp.copy(Bitmap.Config.RGBA_F16, false) ?: return null
+                val hdrOut = useHdrTonePreview()
+                val out = if (hdrOut) ToneGrading.gradeF16Hdr(copy, session.fGamut, tone)
+                else ToneGrading.applyF16Bitmap(copy, session.fGamut, tone)
+                if (out == null && !copy.isRecycled) copy.recycle()
+                return out
+            }
+            return ToneGrading.applyPreview(rawBmp, tone)
+        }
+        if (rawPx != null && rawW > 0 && rawH > 0) {
+            if (targetBuf != null && !targetBuf.isRecycled) {
+                return if (ToneGrading.applyPreviewFromPixelsInto(rawPx, rawW, rawH, tone, targetBuf)) targetBuf else null
+            }
+            return ToneGrading.applyPreviewFromPixels(rawPx, rawW, rawH, tone)
+        }
+        if (rawBmp != null && !rawBmp.isRecycled) return ToneGrading.applyPreview(rawBmp, tone)
+        return null
+    }
+
+    private fun finishTonePatchPrepare(token: Int) {
+        if (token == tonePatchPreparingToken) tonePatchPreparing = false
+    }
+
+    private fun prepareTonePatchRaw(session: TonePatchSession) {
+        if (tonePatchPreparing) return
+        val uri = uris.getOrNull(index) ?: return
+        if (uri.toString() != session.uriStr) return
+        tonePatchPreparing = true
+        val token = ++tonePatchPreparingToken
+        HeifLoader.region(
+            this, uri, session.src.left, session.src.top, session.src.width(), session.src.height(),
+            session.dw, session.dh,
+            if (session.decodeSdr) false else true,
+            onStart = {}, onTile = {},
+            onDone = { bmp ->
+                if (bmp == null) {
+                    finishTonePatchPrepare(token)
+                    if (tonePatchPending) pumpTonePatch()
+                    return@region
+                }
+                val cur = tonePatchSession
+                if (token != tonePatchPreparingToken || cur !== session || !editMode) {
+                    if (!bmp.isRecycled) bmp.recycle()
+                    finishTonePatchPrepare(token)
+                    return@region
+                }
+                val preset = session.preset
+                if (preset != null) {
+                    filterPatchPool.execute {
+                        val raw = runCatching {
+                            val lut = FujiLuts.load(this@ViewerActivity, preset)
+                            FujiLuts.applySdrFull(bmp, lut, strength = session.inten)
+                        }.getOrNull()
+                        if (!bmp.isRecycled) bmp.recycle()
+                        var px: IntArray? = null
+                        var w = 0
+                        var h = 0
+                        if (raw != null && !raw.isRecycled) {
+                            w = raw.width
+                            h = raw.height
+                            val arr = IntArray(w * h)
+                            if (runCatching { raw.getPixels(arr, 0, w, 0, 0, w, h) }.isSuccess) px = arr
+                            raw.recycle()
+                        }
+                        main.post {
+                            finishTonePatchPrepare(token)
+                            val arr = px ?: return@post
+                            val cur2 = tonePatchSession
+                            if (token != tonePatchPreparingToken || cur2 !== session || !editMode) return@post
+                            installTonePatchPixels(arr, w, h, session.rawKey)
+                            pumpTonePatch()
+                        }
+                    }
+                } else if (session.hdrLinear) {
+                    installTonePatchRaw(bmp, session.rawKey)
+                    finishTonePatchPrepare(token)
+                    pumpTonePatch()
+                } else {
+                    // SDR 无滤镜底片：在后台线程抽出像素数组缓存起来，主线程不卡顿
+                    filterPatchPool.execute {
+                        val w = bmp.width
+                        val h = bmp.height
+                        val arr = IntArray(w * h)
+                        val ok = runCatching { bmp.getPixels(arr, 0, w, 0, 0, w, h) }.isSuccess
+                        if (!bmp.isRecycled) bmp.recycle()
+                        main.post {
+                            finishTonePatchPrepare(token)
+                            if (!ok) return@post
+                            val cur2 = tonePatchSession
+                            if (token != tonePatchPreparingToken || cur2 !== session || !editMode) return@post
+                            installTonePatchPixels(arr, w, h, session.rawKey)
+                            pumpTonePatch()
+                        }
+                    }
+                }
+            },
+            peakOverride = session.fPeak,
+            fgamut = session.hlg,
+            filterGainAnchor = session.gain,
+            filterGainP3 = session.gain && session.fGamut == FujiLuts.GAMUT_P3
+        )
+    }
+
     /** 放大后的 1:1 细节补丁：解码当前可见原图区域，套当前滤镜后交回编辑层叠加 */
     private fun requestEditDetail(src: android.graphics.Rect, dw: Int, dh: Int, seq: Int, raw: Boolean) {
         if (!editMode) return
         val uri = uris.getOrNull(index) ?: return
+        // 影调拖动期间的视口高清会话：几何只建一次，后续帧由 requestTonePatchFrame 驱动
+        if (editSheet.isToneDragging()) {
+            startTonePatchSession(uri, src, dw, dh, seq)
+            return
+        }
+        endTonePatchSession()
         val sel = editSelection
         val inten = editIntensity
         val tone = if (editToneAvailable) editTone else ToneSettings()
@@ -3828,6 +4177,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         editMode = false
         editGen++
         editDetailGen++
+        clearTonePatchCache()
         editLinToken++
         editBaseToken++
         editSdrToken++
@@ -3845,6 +4195,8 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         }
         editFullPool.execute { recycleEditFullCache() }
         editSheet.hide()
+        editSheet.releaseDetailPatch()
+        recycleTonePatchOutBuffers()
         if (editBaseOwned) {
             editBase?.takeIf { !it.isRecycled }?.recycle()
         }

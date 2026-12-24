@@ -106,6 +106,8 @@ private fun dampedUnderShrink(t: Float): Float =
  * 统一图片编辑层（裁切 + 滤镜强度）。
  * 覆盖查看器全屏：照片预览自己绘制（带裁切几何/长按原图对比），底部为「滤镜 | 裁剪」双 tab。
  */
+private data class DetailShot(val src: Rect, val dw: Int, val dh: Int)
+
 class EditSheet @JvmOverloads constructor(
     context: Context,
     attrs: android.util.AttributeSet? = null
@@ -994,6 +996,9 @@ class EditSheet @JvmOverloads constructor(
     fun isFilterTab(): Boolean = tab == EditTab.FILTER
     fun isToneTab(): Boolean = tab.isToneAdjust
     fun isDetailTab(): Boolean = tab == EditTab.FILTER || tab == EditTab.CROP || tab.isToneAdjust
+
+    /** 手指是否正按住三路影调滚轮连续调节 */
+    fun isToneDragging(): Boolean = previewView.isToneDragging()
     fun isComparing(): Boolean = comparing
     fun hasChanges(): Boolean = selection != preSelection || crop != preCrop || tone != preTone
 
@@ -1353,12 +1358,17 @@ class EditSheet @JvmOverloads constructor(
 
     /** 接收 ViewerActivity 解码并套好当前滤镜的 1:1 细节补丁 */
     fun setDetailPatch(bmp: Bitmap?, src: android.graphics.Rect, dstW: Int, dstH: Int,
-                       seq: Int, sel: Int, raw: Boolean) {
+                       seq: Int, sel: Int, raw: Boolean, owned: Boolean = true) {
         if (!isOpen() || !isDetailTab() || selection != sel) {
-            if (bmp != null && !bmp.isRecycled) bmp.recycle()
+            if (owned && bmp != null && !bmp.isRecycled) bmp.recycle()
             return
         }
-        previewView.acceptDetail(bmp, src, dstW, dstH, seq, raw)
+        previewView.acceptDetail(bmp, src, dstW, dstH, seq, raw, owned)
+    }
+
+    /** 退出编辑时释放补丁引用（复用缓冲由 Activity 回收） */
+    fun releaseDetailPatch() {
+        previewView.resetDetail()
     }
 
     fun setLinear(linear: FujiLuts.LinearImage) {
@@ -1869,7 +1879,7 @@ class EditSheet @JvmOverloads constructor(
     }
 
     private fun commitToneChanged(final: Boolean) {
-        previewView.onToneChanged()
+        previewView.onToneChanged(final)
         updateToneReadout()
         updateDoneState()
         updateCompareState()
@@ -3359,6 +3369,10 @@ class EditSheet @JvmOverloads constructor(
         private var detailShownSeq = -1
         private var lastDetailKey = ""
         private var detailRaw = false
+        private var detailOwned = true
+        // 三路影调拖动：同一视口的高清瓦片会话，几何只请求一次，后续只换影调参数
+        private var toneDragging = false
+        private var toneSessionActive = false
         private val detailRefresh = Runnable { requestDetailNow() }
         private var lastSingleX = 0f
         private var lastSingleY = 0f
@@ -3591,9 +3605,30 @@ class EditSheet @JvmOverloads constructor(
             if (needsDetailPatch()) scheduleDetailRefresh()
         }
 
-        fun onToneChanged() {
-            resetDetail()
-            if (needsDetailPatch()) scheduleDetailRefresh()
+        fun isToneDragging(): Boolean = toneDragging
+
+        /**
+         * 影调参数变化（final=false 为手指按住持续调节）：
+         * 若当前视口需要高清补丁，则开启/沿用一次视口高清瓦片会话，保留上一帧补丁直到新帧覆盖，
+         * 由 ViewerActivity 在每次参数变化时只重套影调，避免每帧重新解码原图。
+         */
+        fun onToneChanged(final: Boolean) {
+            if (final) {
+                toneDragging = false
+                toneSessionActive = false
+                main.removeCallbacks(detailRefresh)
+                if (!needsDetailPatch()) resetDetail()
+                return
+            }
+            toneDragging = true
+            main.removeCallbacks(detailRefresh)
+            if (!needsDetailPatch()) {
+                if (detailBmp != null || toneSessionActive) resetDetail()
+                return
+            }
+            if (!toneSessionActive) {
+                if (requestToneSessionGeometry()) toneSessionActive = true
+            }
         }
 
         /** 进入阴影 / 中间调 / 高光页时，短暂用对应颜色（蓝 / 红 / 黄）标出当前影调实际作用的像素区域 */
@@ -3723,25 +3758,29 @@ class EditSheet @JvmOverloads constructor(
 
         fun resetDetail() {
             main.removeCallbacks(detailRefresh)
+            toneDragging = false
+            toneSessionActive = false
             detailReqSeq++
             detailShownSeq = -1
             lastDetailKey = ""
-            detailBmp?.takeIf { !it.isRecycled }?.recycle()
+            if (detailOwned) detailBmp?.takeIf { !it.isRecycled }?.recycle()
             detailBmp = null
             detailSrc = null
             detailRaw = false
+            detailOwned = true
             onDetailCancel?.invoke()
         }
 
-        fun acceptDetail(bmp: Bitmap?, src: Rect, dstW: Int, dstH: Int, seq: Int, raw: Boolean) {
+        fun acceptDetail(bmp: Bitmap?, src: Rect, dstW: Int, dstH: Int, seq: Int, raw: Boolean, owned: Boolean = true) {
             if (bmp == null) return
             if (seq != detailReqSeq || !isDetailTab() || !isOpen() ||
                 (tab != EditTab.CROP && !needsDetailPatch())) {
-                if (!bmp.isRecycled) bmp.recycle()
+                if (owned && !bmp.isRecycled) bmp.recycle()
                 return
             }
-            detailBmp?.takeIf { !it.isRecycled && it !== bmp }?.recycle()
+            if (detailOwned) detailBmp?.takeIf { !it.isRecycled && it !== bmp }?.recycle()
             detailBmp = bmp
+            detailOwned = owned
             detailSrc = Rect(src)
             detailShownSeq = seq
             detailRaw = raw
@@ -3786,10 +3825,88 @@ class EditSheet @JvmOverloads constructor(
         }
 
         fun scheduleDetailRefresh() {
+            // 影调拖动期间由连续影调瓦片会话接管，避免 140ms 防抖把高清补丁清掉
+            if (toneDragging) return
             main.removeCallbacks(detailRefresh)
             val need = isOpen() && (tab == EditTab.CROP || needsDetailPatch())
             if (need) main.postDelayed(detailRefresh, if (comparing) 30L else 140L)
             else if (isOpen() && tab != EditTab.CROP) resetDetail()
+        }
+
+        /** 按当前裁剪 / 缩放 / 平移反算屏幕可见区域对应的原图块与目标像素尺寸 */
+        private fun computeDetailShot(toneFast: Boolean = false): DetailShot? {
+            val dest = filterPreviewArea()
+            if (dest.width() <= 1f || dest.height() <= 1f) return null
+            val cropSnap = crop
+            val o = CropMath.orientedSize(srcW, srcH, cropSnap.quarter)
+            val outSz = CropMath.outputSize(cropSnap, o[0], o[1])
+            val outW = outSz[0].toFloat(); val outH = outSz[1].toFloat()
+            if (outW <= 0f || outH <= 0f) return null
+            val ff = filterFit(dest, outW, outH)
+            val fit = ff[0]; val tx = ff[1]; val ty = ff[2]
+            val screenOut = Matrix()
+            screenOut.postScale(fit, fit)
+            screenOut.postTranslate(tx, ty)
+            screenOut.postScale(zoomScale, zoomScale, dest.centerX(), dest.centerY())
+            screenOut.postTranslate(zoomTx, zoomTy)
+            val invScreen = Matrix()
+            if (!screenOut.invert(invScreen)) return null
+            // 只补实际可见区域：未放大时画面被限制在中间预览区，放大后才铺满整屏
+            val visible = if (zoomScale > 1.0005f) fullScreenArea() else filterPreviewArea()
+            val outPts = floatArrayOf(
+                visible.left, visible.top, visible.right, visible.top,
+                visible.right, visible.bottom, visible.left, visible.bottom
+            )
+            invScreen.mapPoints(outPts)
+            val ox0 = max(0f, min(min(outPts[0], outPts[2]), min(outPts[4], outPts[6]))).coerceAtMost(outW)
+            val ox1 = min(outW, max(max(outPts[0], outPts[2]), max(outPts[4], outPts[6]))).coerceAtLeast(ox0)
+            val oy0 = max(0f, min(min(outPts[1], outPts[3]), min(outPts[5], outPts[7]))).coerceAtMost(outH)
+            val oy1 = min(outH, max(max(outPts[1], outPts[3]), max(outPts[5], outPts[7]))).coerceAtLeast(oy0)
+            if (ox1 - ox0 < 1f || oy1 - oy0 < 1f) return null
+
+            val orientM = CropMath.sourceToOrientedMatrix(srcW, srcH, cropSnap.quarter, cropSnap.flipH)
+            val outM = CropMath.orientedToOutputMatrix(cropSnap, o[0], o[1])
+            val srcToOut = Matrix()
+            srcToOut.setConcat(outM, orientM)
+            val invOut = Matrix()
+            if (!srcToOut.invert(invOut)) return null
+            val srcPts = floatArrayOf(ox0, oy0, ox1, oy0, ox1, oy1, ox0, oy1)
+            invOut.mapPoints(srcPts)
+            var sx0 = min(min(srcPts[0], srcPts[2]), min(srcPts[4], srcPts[6]))
+            var sx1 = max(max(srcPts[0], srcPts[2]), max(srcPts[4], srcPts[6]))
+            var sy0 = min(min(srcPts[1], srcPts[3]), min(srcPts[5], srcPts[7]))
+            var sy1 = max(max(srcPts[1], srcPts[3]), max(srcPts[5], srcPts[7]))
+            // 影调拖动期间视口不动，只需留少量边缘余量；同时按 1:1 屏幕像素出块，避免无效超采样
+            val margin = if (toneFast) 0.04f else 0.10f
+            val mx = (sx1 - sx0) * margin + 4f
+            val my = (sy1 - sy0) * margin + 4f
+            sx0 = (sx0 - mx).coerceIn(0f, srcW - 1f)
+            sx1 = (sx1 + mx).coerceIn(sx0 + 1f, srcW.toFloat())
+            sy0 = (sy0 - my).coerceIn(0f, srcH - 1f)
+            sy1 = (sy1 + my).coerceIn(sy0 + 1f, srcH.toFloat())
+            val rect = Rect(floor(sx0).toInt().coerceIn(0, srcW - 1),
+                floor(sy0).toInt().coerceIn(0, srcH - 1),
+                ceil(sx1).toInt().coerceIn(1, srcW),
+                ceil(sy1).toInt().coerceIn(1, srcH))
+            if (rect.width() <= 0 || rect.height() <= 0) return null
+
+            val srcToScreen = Matrix()
+            srcToScreen.setConcat(outM, orientM)
+            srcToScreen.postConcat(screenOut)
+            val mv = FloatArray(9)
+            srcToScreen.getValues(mv)
+            val pxScale = max(hypot(mv[0], mv[3]), hypot(mv[1], mv[4]))
+            val over = if (toneFast) 1.0f else 1.12f
+            val needW = rect.width() * pxScale * over
+            val needH = rect.height() * pxScale * over
+            val cap = (max(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels) * 1.25f)
+                .coerceIn(2176f, 4096f)
+            var k = min(1f, cap / max(needW, needH))
+            if (needW > 0f) k = min(k, rect.width() / needW)
+            if (needH > 0f) k = min(k, rect.height() / needH)
+            val dstW = max(1, (needW * k).roundToInt())
+            val dstH = max(1, (needH * k).roundToInt())
+            return DetailShot(rect, dstW, dstH)
         }
 
         private fun requestDetailNow() {
@@ -3801,80 +3918,29 @@ class EditSheet @JvmOverloads constructor(
             if (comparing) return
             if ((tab != EditTab.FILTER && !tab.isToneAdjust) || !isOpen()) return
             if (!needsDetailPatch()) return
-            val dest = filterPreviewArea()
-            if (dest.width() <= 1f || dest.height() <= 1f) return
-            val cropSnap = crop
-            val o = CropMath.orientedSize(srcW, srcH, cropSnap.quarter)
-            val outSz = CropMath.outputSize(cropSnap, o[0], o[1])
-            val outW = outSz[0].toFloat(); val outH = outSz[1].toFloat()
-            if (outW <= 0f || outH <= 0f) return
-            val ff = filterFit(dest, outW, outH)
-            val fit = ff[0]; val tx = ff[1]; val ty = ff[2]
-            val screenOut = Matrix()
-            screenOut.postScale(fit, fit)
-            screenOut.postTranslate(tx, ty)
-            screenOut.postScale(zoomScale, zoomScale, dest.centerX(), dest.centerY())
-            screenOut.postTranslate(zoomTx, zoomTy)
-            val invScreen = Matrix()
-            if (!screenOut.invert(invScreen)) return
-            val full = fullScreenArea()
-            val outPts = floatArrayOf(
-                full.left, full.top, full.right, full.top,
-                full.right, full.bottom, full.left, full.bottom
-            )
-            invScreen.mapPoints(outPts)
-            val ox0 = max(0f, min(min(outPts[0], outPts[2]), min(outPts[4], outPts[6]))).coerceAtMost(outW)
-            val ox1 = min(outW, max(max(outPts[0], outPts[2]), max(outPts[4], outPts[6]))).coerceAtLeast(ox0)
-            val oy0 = max(0f, min(min(outPts[1], outPts[3]), min(outPts[5], outPts[7]))).coerceAtMost(outH)
-            val oy1 = min(outH, max(max(outPts[1], outPts[3]), max(outPts[5], outPts[7]))).coerceAtLeast(oy0)
-            if (ox1 - ox0 < 1f || oy1 - oy0 < 1f) return
-
-            val orientM = CropMath.sourceToOrientedMatrix(srcW, srcH, cropSnap.quarter, cropSnap.flipH)
-            val outM = CropMath.orientedToOutputMatrix(cropSnap, o[0], o[1])
-            val srcToOut = Matrix()
-            srcToOut.setConcat(outM, orientM)
-            val invOut = Matrix()
-            if (!srcToOut.invert(invOut)) return
-            val srcPts = floatArrayOf(ox0, oy0, ox1, oy0, ox1, oy1, ox0, oy1)
-            invOut.mapPoints(srcPts)
-            var sx0 = min(min(srcPts[0], srcPts[2]), min(srcPts[4], srcPts[6]))
-            var sx1 = max(max(srcPts[0], srcPts[2]), max(srcPts[4], srcPts[6]))
-            var sy0 = min(min(srcPts[1], srcPts[3]), min(srcPts[5], srcPts[7]))
-            var sy1 = max(max(srcPts[1], srcPts[3]), max(srcPts[5], srcPts[7]))
-            val mx = (sx1 - sx0) * 0.10f + 4f
-            val my = (sy1 - sy0) * 0.10f + 4f
-            sx0 = (sx0 - mx).coerceIn(0f, srcW - 1f)
-            sx1 = (sx1 + mx).coerceIn(sx0 + 1f, srcW.toFloat())
-            sy0 = (sy0 - my).coerceIn(0f, srcH - 1f)
-            sy1 = (sy1 + my).coerceIn(sy0 + 1f, srcH.toFloat())
-            val rect = Rect(floor(sx0).toInt().coerceIn(0, srcW - 1),
-                floor(sy0).toInt().coerceIn(0, srcH - 1),
-                ceil(sx1).toInt().coerceIn(1, srcW),
-                ceil(sy1).toInt().coerceIn(1, srcH))
-            if (rect.width() <= 0 || rect.height() <= 0) return
-
-            val srcToScreen = Matrix()
-            srcToScreen.setConcat(outM, orientM)
-            srcToScreen.postConcat(screenOut)
-            val mv = FloatArray(9)
-            srcToScreen.getValues(mv)
-            val pxScale = max(hypot(mv[0], mv[3]), hypot(mv[1], mv[4]))
-            val needW = rect.width() * pxScale * 1.12f
-            val needH = rect.height() * pxScale * 1.12f
-            val cap = (max(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels) * 1.25f)
-                .coerceIn(2176f, 4096f)
-            var k = min(1f, cap / max(needW, needH))
-            if (needW > 0f) k = min(k, rect.width() / needW)
-            if (needH > 0f) k = min(k, rect.height() / needH)
-            val dstW = max(1, (needW * k).roundToInt())
-            val dstH = max(1, (needH * k).roundToInt())
-            val raw = comparing
-            val key = "${if (raw) "raw" else "flt"}|${selection}|${intensity}|${tone.encode()}|${cropSnap}|${rect.left},${rect.top},${rect.right},${rect.bottom}|${dstW}x${dstH}"
+            val shot = computeDetailShot() ?: return
+            val key = "flt|${selection}|${intensity}|${tone.encode()}|${crop}|" +
+                "${shot.src.left},${shot.src.top},${shot.src.right},${shot.src.bottom}|${shot.dw}x${shot.dh}"
             if (key == lastDetailKey) return
             val cb = onDetailRequest ?: return
             lastDetailKey = key
             val seq = ++detailReqSeq
-            cb(rect, dstW, dstH, seq, raw)
+            cb(shot.src, shot.dw, shot.dh, seq, false)
+        }
+
+        /** 影调拖动会话只申请一次视口几何；后续帧由 Activity 直接对缓存底片重套影调 */
+        private fun requestToneSessionGeometry(): Boolean {
+            if (comparing) return false
+            if ((tab != EditTab.FILTER && !tab.isToneAdjust) || !isOpen()) return false
+            if (!needsDetailPatch()) return false
+            val shot = computeDetailShot(toneFast = true) ?: return false
+            val key = "tone|${selection}|${intensity}|${crop}|" +
+                "${shot.src.left},${shot.src.top},${shot.src.right},${shot.src.bottom}|${shot.dw}x${shot.dh}"
+            val cb = onDetailRequest ?: return false
+            lastDetailKey = key
+            val seq = ++detailReqSeq
+            cb(shot.src, shot.dw, shot.dh, seq, false)
+            return true
         }
 
         /**
