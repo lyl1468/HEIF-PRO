@@ -1080,11 +1080,12 @@ object HeifLoader {
                dstW: Int, dstH: Int, hdr: Boolean,
                onStart: (Bitmap) -> Unit, onTile: () -> Unit, onDone: (Bitmap?) -> Unit,
                peakOverride: Float = -1f, fgamut: Boolean = false,
-               filterGainAnchor: Boolean = false, filterGainP3: Boolean = false) {
+               filterGainAnchor: Boolean = false, filterGainP3: Boolean = false,
+               cancellable: Boolean = true) {
         val ticket = regionTicket.incrementAndGet()
         regionWorker.execute {
             // 排到我时已经有人要更新的那块了：连解码都不做，直接空手回去
-            if (ticket != regionTicket.get()) {
+            if (cancellable && ticket != regionTicket.get()) {
                 main.post { onDone(null) }
                 return@execute
             }

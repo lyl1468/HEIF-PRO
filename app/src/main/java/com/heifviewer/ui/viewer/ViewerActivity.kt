@@ -73,6 +73,8 @@ import com.heifviewer.ui.dp
 import com.heifviewer.ui.dpi
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -1668,6 +1670,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         editSheet.onRelayEdit = { finishEdit(relay = true) }
         editSheet.onFilterChanged = { sel, inten, final -> onEditFilterChanged(sel, inten, final) }
         editSheet.onToneChanged = { t, final -> onEditToneChanged(t, final) }
+        editSheet.onDetailTabShown = { ensureEditCropHi() }
         root.addView(
             editSheet,
             FrameLayout.LayoutParams(
@@ -1762,9 +1765,17 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
     private var editSdrCache: Bitmap? = null
     private var editDetailGen = 0
 
+    // 裁剪后的高分辨率底图（未套滤镜 / 影调）：从原图直接解当前裁剪区域，避免拿 1600 整图裁出几百像素再放大。
+    // 发布在主线程，读取/回收在 editPool 线程串行执行。
+    @Volatile private var editCropHi: Bitmap? = null
+    @Volatile private var editCropHiCrop: CropState? = null
+    private var editCropHiToken = 0
+    private var editCropHiLoadingCrop: CropState? = null
+
     // 滤镜预览底图缓存（只在 editPool 线程访问）：裁切/缩放一次，后续切滤镜直接复用
     private var editBaseCacheSrc: Bitmap? = null
     private var editBaseCacheCrop: CropState? = null
+    private var editBaseCacheHi: Bitmap? = null
     private var editBaseCache480: Bitmap? = null
     private var editBaseCache960: Bitmap? = null
     private var editBaseCache1600: Bitmap? = null
@@ -2723,6 +2734,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
      */
     private fun requestTonePreviewFast(tone: ToneSettings) {
         if (!editMode) return
+        ensureEditCropHi()
         val gen = ++editGen
         val sel = editSelection
         val inten = editIntensity
@@ -2782,7 +2794,9 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
             editBase?.takeIf { !it.isRecycled } ?: return
         }
         val crop = editSheet.currentCrop()
-        val key = "$sel|$inten|$crop|${if (editIsHdr) "hdr-sdr" else "sdr"}"
+        val hi = editCropHiFor(crop)
+        val previewDim = if (hi != null) 1280 else 960
+        val key = "$sel|$inten|$crop|${if (editIsHdr) "hdr-sdr" else "sdr"}|${System.identityHashCode(hi)}"
         val noFilter = sel <= 0 || inten <= 0
         val preset = if (noFilter) null else FujiLuts.presets.getOrNull(sel - 1)
         if (!noFilter && preset == null) return
@@ -2790,15 +2804,15 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
             if (!editMode || gen != editGen) return@execute
             val untoned = runCatching {
                 if (noFilter) {
-                    cachedPreviewBase(base, crop, 960)
+                    cachedPreviewBase(base, crop, previewDim)
                 } else {
                     val cached = editToneBase960
                     if (editToneBaseKey == key && cached != null && !cached.isRecycled) {
                         cached
                     } else {
                         val lut = FujiLuts.load(this, preset!!)
-                        val b = cachedPreviewBase(base, crop, 960)
-                        val raw = FujiLuts.apply(b, lut, 960)
+                        val b = cachedPreviewBase(base, crop, previewDim)
+                        val raw = FujiLuts.apply(b, lut, previewDim)
                         val filtered = if (inten >= 100) raw else FujiLuts.applyPreviewWithStrength(b, raw, inten)
                         editToneBase960?.takeIf { !it.isRecycled && it !== filtered }?.recycle()
                         editToneBase960 = filtered
@@ -2830,6 +2844,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
     /** 两段渐进预览：final=false 只出 480 跟手；final=true 再补 1600 高清 */
     private fun requestEditPreview(sel: Int, inten: Int, final: Boolean) {
         if (!editMode) return
+        ensureEditCropHi()
         val gen = ++editGen
         val tone = if (editToneAvailable) editTone else ToneSettings()
         val hasTone = !tone.isNeutral
@@ -2922,7 +2937,8 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
             editPool.execute {
                 if (!editMode || gen != editGen) return@execute
                 fun toneCrop(src: Bitmap): Bitmap? = applyTone(src, tone, recycleSrc = false)
-                val fastOut = runCatching { toneCrop(cachedPreviewBase(base, crop, 480)) }.getOrNull()
+                val fastDim = if (editCropHiFor(crop) != null) 960 else 480
+                val fastOut = runCatching { toneCrop(cachedPreviewBase(base, crop, fastDim)) }.getOrNull()
                 if (fastOut != null) main.post {
                     if (!editMode || gen != editGen || isFinishing || isDestroyed) {
                         if (!fastOut.isRecycled) fastOut.recycle()
@@ -3052,8 +3068,9 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
                         FujiLuts.applyPreviewWithStrength(baseCrop, rawCrop, inten)
                     }
                 } else {
-                    val baseCrop = cachedPreviewBase(base, crop, 480)
-                    val raw = FujiLuts.apply(baseCrop, lut, 480)
+                    val fastDim = if (editCropHiFor(crop) != null) 960 else 480
+                    val baseCrop = cachedPreviewBase(base, crop, fastDim)
+                    val raw = FujiLuts.apply(baseCrop, lut, fastDim)
                     if (inten >= 100) raw else FujiLuts.applyPreviewWithStrength(baseCrop, raw, inten)
                 }
             }.getOrNull()
@@ -3328,9 +3345,133 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         return editLinCache960 ?: lin
     }
 
-    /** 滤镜页用的裁切底图：按裁切输出尺寸一次渲染到 <=maxDim，之后换滤镜直接复用 */
+    /** 当前裁剪可用的高清裁切底图（由原图局部解出，未套滤镜/影调） */
+    private fun editCropHiFor(crop: CropState): Bitmap? {
+        if (crop.isIdentity) return null
+        val b = editCropHi ?: return null
+        return if (!b.isRecycled && editCropHiCrop == crop) b else null
+    }
+
+    /**
+     * 裁剪后进入滤镜/影调前，提前从原图解一份当前裁剪区域的高清底图（长边 <=1600）。
+     * 这样拖动影调/强度时直接对高清裁切底图套 LUT / OKLab，而不是拿整图 1600 底图裁出几百像素再放大。
+     */
+    private fun ensureEditCropHi() {
+        if (!editMode) return
+        val uri = uris.getOrNull(index) ?: return
+        val crop = editSheet.currentCrop()
+        if (crop.isIdentity) return
+        val existing = editCropHi
+        if (editCropHiCrop == crop && existing != null && !existing.isRecycled) return
+        if (editCropHiLoadingCrop == crop) return
+        val srcW = editSrcW
+        val srcH = editSrcH
+        if (srcW <= 0 || srcH <= 0) return
+        val o = CropMath.orientedSize(srcW, srcH, crop.quarter)
+        val outSz = CropMath.outputSize(crop, o[0], o[1])
+        val outW = outSz[0]
+        val outH = outSz[1]
+        if (outW <= 0 || outH <= 0) return
+        val orientM = CropMath.sourceToOrientedMatrix(srcW, srcH, crop.quarter, crop.flipH)
+        val outM = CropMath.orientedToOutputMatrix(crop, o[0], o[1])
+        val srcToOut = Matrix()
+        srcToOut.setConcat(outM, orientM)
+        val inv = Matrix()
+        if (!srcToOut.invert(inv)) return
+        val pts = floatArrayOf(0f, 0f, outW.toFloat(), 0f, outW.toFloat(), outH.toFloat(), 0f, outH.toFloat())
+        inv.mapPoints(pts)
+        var sx0 = minOf(pts[0], pts[2], pts[4], pts[6])
+        var sx1 = maxOf(pts[0], pts[2], pts[4], pts[6])
+        var sy0 = minOf(pts[1], pts[3], pts[5], pts[7])
+        var sy1 = maxOf(pts[1], pts[3], pts[5], pts[7])
+        val mx = (sx1 - sx0) * 0.03f + 4f
+        val my = (sy1 - sy0) * 0.03f + 4f
+        sx0 = (sx0 - mx).coerceIn(0f, srcW - 1f)
+        sx1 = (sx1 + mx).coerceIn(sx0 + 1f, srcW.toFloat())
+        sy0 = (sy0 - my).coerceIn(0f, srcH - 1f)
+        sy1 = (sy1 + my).coerceIn(sy0 + 1f, srcH.toFloat())
+        val rect = Rect(
+            floor(sx0).toInt().coerceIn(0, srcW - 1),
+            floor(sy0).toInt().coerceIn(0, srcH - 1),
+            ceil(sx1).toInt().coerceIn(1, srcW),
+            ceil(sy1).toInt().coerceIn(1, srcH)
+        )
+        if (rect.width() <= 0 || rect.height() <= 0) return
+        val targetMax = 1600f
+        val outMax = max(outW, outH).toFloat()
+        val scaleOut = if (outMax > targetMax) targetMax / outMax else 1f
+        val tw = max(1, (outW * scaleOut + 0.5f).toInt())
+        val th = max(1, (outH * scaleOut + 0.5f).toInt())
+        val mv = FloatArray(9)
+        srcToOut.getValues(mv)
+        val pxScale = max(hypot(mv[0], mv[3]), hypot(mv[1], mv[4]))
+        val needW = rect.width() * pxScale * scaleOut
+        val needH = rect.height() * pxScale * scaleOut
+        val dm = resources.displayMetrics
+        val cap = max(2048f, max(dm.widthPixels, dm.heightPixels) * 1.25f).coerceIn(2176f, 4096f)
+        val k = minOf(1f, cap / max(needW, needH).coerceAtLeast(1f))
+        val rw = max(1, (needW * k).roundToInt())
+        val rh = max(1, (needH * k).roundToInt())
+        val drawM = Matrix()
+        drawM.setScale(rect.width().toFloat() / rw, rect.height().toFloat() / rh)
+        drawM.postTranslate(rect.left.toFloat(), rect.top.toFloat())
+        drawM.postConcat(srcToOut)
+        drawM.postScale(tw.toFloat() / outW, th.toFloat() / outH)
+        val token = ++editCropHiToken
+        editCropHiLoadingCrop = crop
+        HeifLoader.region(this, uri, rect.left, rect.top, rect.width(), rect.height(), rw, rh, false,
+            onStart = {}, onTile = {},
+            onDone = { rgb ->
+                if (rgb == null) {
+                    if (token == editCropHiToken && editCropHiLoadingCrop == crop) editCropHiLoadingCrop = null
+                    return@region
+                }
+                editPool.execute {
+                    val out = runCatching {
+                        val b = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888)
+                        val c = Canvas(b)
+                        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG or Paint.ANTI_ALIAS_FLAG)
+                        c.drawBitmap(rgb, drawM, paint)
+                        b.setHasAlpha(false)
+                        b
+                    }.getOrNull()
+                    if (!rgb.isRecycled) rgb.recycle()
+                    main.post {
+                        if (out == null) {
+                            if (token == editCropHiToken && editCropHiLoadingCrop == crop) editCropHiLoadingCrop = null
+                            return@post
+                        }
+                        if (!editMode || token != editCropHiToken || isFinishing || isDestroyed ||
+                            editSheet.currentCrop() != crop) {
+                            out.takeIf { !it.isRecycled }?.recycle()
+                            if (token == editCropHiToken && editCropHiLoadingCrop == crop) editCropHiLoadingCrop = null
+                            return@post
+                        }
+                        val old = editCropHi
+                        editCropHi = out
+                        editCropHiCrop = crop
+                        editCropHiLoadingCrop = null
+                        editPool.execute {
+                            if (old != null && old !== out && !old.isRecycled) old.recycle()
+                        }
+                        if (!editSheet.isComparing() && editSheet.isDetailTab()) {
+                            if (editSheet.isToneTab() && (editSelection > 0 || !editTone.isNeutral)) {
+                                requestTonePreviewFast(editTone)
+                            } else if (editSelection > 0 || !editTone.isNeutral) {
+                                requestEditPreview(editSelection, editIntensity, true)
+                            }
+                        }
+                    }
+                }
+            },
+            cancellable = false
+        )
+    }
+
+    /** 滤镜页用的裁切底图：优先用高清裁切底图，否则按裁切输出尺寸渲染到 <=maxDim 并缓存 */
     private fun cachedPreviewBase(base: Bitmap, crop: CropState, maxDim: Int): Bitmap {
-        if (editBaseCacheSrc !== base || editBaseCacheCrop != crop) {
+        val hi = editCropHiFor(crop)
+        if (editBaseCacheSrc !== base || editBaseCacheCrop != crop || editBaseCacheHi !== hi) {
             editBaseCache480?.takeIf { !it.isRecycled }?.recycle()
             editBaseCache960?.takeIf { !it.isRecycled }?.recycle()
             editBaseCache1600?.takeIf { !it.isRecycled }?.recycle()
@@ -3339,6 +3480,30 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
             editBaseCache1600 = null
             editBaseCacheSrc = base
             editBaseCacheCrop = crop
+            editBaseCacheHi = hi
+        }
+        if (hi != null) {
+            val m = max(hi.width, hi.height)
+            if (m <= maxDim) return hi
+            val s = maxDim.toFloat() / m
+            val tw = max(1, (hi.width * s + 0.5f).toInt())
+            val th = max(1, (hi.height * s + 0.5f).toInt())
+            if (maxDim <= 480) {
+                editBaseCache480?.takeIf { !it.isRecycled }?.let { return it }
+                val bmp = Bitmap.createScaledBitmap(hi, tw, th, true)
+                editBaseCache480 = bmp
+                return bmp
+            } else if (maxDim <= 960) {
+                editBaseCache960?.takeIf { !it.isRecycled }?.let { return it }
+                val bmp = Bitmap.createScaledBitmap(hi, tw, th, true)
+                editBaseCache960 = bmp
+                return bmp
+            } else {
+                editBaseCache1600?.takeIf { !it.isRecycled }?.let { return it }
+                val bmp = Bitmap.createScaledBitmap(hi, tw, th, true)
+                editBaseCache1600 = bmp
+                return bmp
+            }
         }
         if (maxDim <= 480) {
             editBaseCache480?.let { if (!it.isRecycled) return it }
@@ -3416,6 +3581,7 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         editBaseCache1600 = null
         editBaseCacheSrc = null
         editBaseCacheCrop = null
+        editBaseCacheHi = null
         editLinCacheSrc = null
         editLinCache480 = null
         editLinCache960Src = null
@@ -3475,7 +3641,15 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         editSdrLoading = false
         editSdrFailed = false
         editSdrOnReady = null
-        editPool.execute { recycleEditPreviewCaches() }
+        val oldCropHi = editCropHi
+        editCropHi = null
+        editCropHiCrop = null
+        editCropHiLoadingCrop = null
+        editCropHiToken++
+        editPool.execute {
+            recycleEditPreviewCaches()
+            if (oldCropHi != null && !oldCropHi.isRecycled) oldCropHi.recycle()
+        }
         editFullPool.execute { recycleEditFullCache() }
         editSheet.hide()
         if (editBaseOwned) {

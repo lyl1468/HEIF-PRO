@@ -136,6 +136,8 @@ class EditSheet @JvmOverloads constructor(
     var onFilterChanged: ((preset: Int, intensity: Int, final: Boolean) -> Unit)? = null
     /** 影调参数有变化：final=false 跟手 480，final=true 松手补 1600 并更新完整底图 */
     var onToneChanged: ((ToneSettings, Boolean) -> Unit)? = null
+    /** 进入滤镜 / 影调页：裁剪后提前解一份高分辨率裁切底图，拖动时不再靠低清底图放大 */
+    var onDetailTabShown: (() -> Unit)? = null
 
     private val main = Handler(Looper.getMainLooper())
     private val thumbWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "edit-thumb") }
@@ -984,7 +986,9 @@ class EditSheet @JvmOverloads constructor(
     fun currentIntensity(): Int = intensity
     fun currentTone(): ToneSettings = tone
     fun isFilterTab(): Boolean = tab == EditTab.FILTER
+    fun isToneTab(): Boolean = tab.isToneAdjust
     fun isDetailTab(): Boolean = tab == EditTab.FILTER || tab == EditTab.CROP || tab.isToneAdjust
+    fun isComparing(): Boolean = comparing
     fun hasChanges(): Boolean = selection != preSelection || crop != preCrop || tone != preTone
 
     /** 始终保持可导出：未编辑时导出相当于格式转换并存为新片 */
@@ -2015,8 +2019,10 @@ class EditSheet @JvmOverloads constructor(
         } else if (t.isTone) {
             syncToneControls()
             if (changed) previewView.showToneZoneHint(t.zoneIndex)
+            if (!crop.isIdentity) onDetailTabShown?.invoke()
             previewView.scheduleDetailRefresh()
         } else {
+            if (!crop.isIdentity) onDetailTabShown?.invoke()
             previewView.scheduleDetailRefresh()
         }
         if (animate && isOpen()) {
