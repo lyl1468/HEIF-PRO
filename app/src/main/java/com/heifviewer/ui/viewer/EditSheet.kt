@@ -4282,7 +4282,8 @@ class EditSheet @JvmOverloads constructor(
             val o = CropMath.orientedSize(src.width, src.height, crop.quarter)
             val cropPx = CropMath.cropPx(crop, o[0], o[1])
             val orientM = CropMath.sourceToOrientedMatrix(src.width, src.height, crop.quarter, crop.flipH)
-            val outM = CropMath.orientedToOutputMatrix(crop, o[0], o[1])
+            // 裁剪编辑视图按「裁剪框在正立图中的像素坐标」绘制，不能用真实输出分辨率的小画布矩阵
+            val outM = CropMath.orientedToCropSpaceMatrix(crop, o[0], o[1])
             val cropLeftPx = fitTx + cropPx.left * fitScale
             val cropTopPx = fitTy + cropPx.top * fitScale
             val toScreen = Matrix()

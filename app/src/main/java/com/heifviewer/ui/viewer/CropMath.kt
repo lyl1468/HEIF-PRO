@@ -197,7 +197,7 @@ object CropMath {
      * 裁剪框只负责从已经透视好的画面里取景；改变裁剪框的位置/大小/比例不会重新施加透视，
      * 因此画面各处的水平/垂直畸变关系保持不变（仅跟随视图做整体平移和等比缩放）。
      */
-    fun orientedToOutputMatrix(state: CropState, orientedW: Int, orientedH: Int): Matrix {
+    fun orientedToCropSpaceMatrix(state: CropState, orientedW: Int, orientedH: Int): Matrix {
         val crop = cropPx(state, orientedW, orientedH)
         val cw = crop.width()
         val ch = crop.height()
@@ -226,12 +226,58 @@ object CropMath {
         return m
     }
 
+    /** 拉直 / 垂直透视 / 水平透视为了不露黑角而整体放大的倍率（无变形时为 1） */
+    private fun warpTotalScale(state: CropState, ow: Int, oh: Int): Float {
+        if (abs(state.straighten) < 0.01f && abs(state.vPersp) < 0.01f && abs(state.hPersp) < 0.01f) return 1f
+        val crop = cropPx(state, ow, oh)
+        val cw = crop.width()
+        val ch = crop.height()
+        if (cw <= 0f || ch <= 0f) return 1f
+        val cx = (crop.left + crop.right) / 2f
+        val cy = (crop.top + crop.bottom) / 2f
+        val imgCx = ow / 2f
+        val imgCy = oh / 2f
+        val m = Matrix()
+        m.postTranslate(-imgCx, -imgCy)
+        var total = 1f
+        val persp = perspectiveMap(ow.toFloat(), oh.toFloat(), state.vPersp, state.hPersp)
+        if (persp != null) {
+            m.postConcat(persp)
+            val sFull = warpedCoverScale(m, ow.toFloat(), oh.toFloat(), ow, oh)
+            if (abs(sFull - 1f) >= 0.0001f) m.postScale(sFull, sFull)
+            total *= sFull
+        }
+        m.postTranslate(-(cx - imgCx), -(cy - imgCy))
+        if (abs(state.straighten) >= 0.01f) m.postRotate(state.straighten)
+        val s = warpedCoverScale(m, cw, ch, ow, oh)
+        if (abs(s - 1f) >= 0.0001f) m.postScale(s, s)
+        total *= s
+        return total.coerceAtLeast(0.05f)
+    }
+
     fun outputSize(state: CropState, orientedW: Int, orientedH: Int): IntArray {
         val crop = cropPx(state, orientedW, orientedH)
+        val scale = warpTotalScale(state, orientedW, orientedH)
         return intArrayOf(
-            max(1, crop.width().roundToInt()),
-            max(1, crop.height().roundToInt())
+            max(1, (crop.width() / scale).roundToInt()),
+            max(1, (crop.height() / scale).roundToInt())
         )
+    }
+
+    /**
+     * 正立图坐标 → 最终裁切输出坐标（真实输出分辨率）。
+     * 拉直 / 透视会按 cover 放大倍率等比折算输出像素，避免把原图二次放大成虚高分辨率。
+     */
+    fun orientedToOutputMatrix(state: CropState, orientedW: Int, orientedH: Int): Matrix {
+        val m = orientedToCropSpaceMatrix(state, orientedW, orientedH)
+        val crop = cropPx(state, orientedW, orientedH)
+        val cw = crop.width()
+        val ch = crop.height()
+        if (cw > 0f && ch > 0f) {
+            val sz = outputSize(state, orientedW, orientedH)
+            m.postScale(sz[0] / cw, sz[1] / ch)
+        }
+        return m
     }
 
     /**
