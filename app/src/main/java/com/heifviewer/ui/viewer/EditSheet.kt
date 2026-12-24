@@ -179,6 +179,12 @@ class EditSheet @JvmOverloads constructor(
     private val toolButtons = ArrayList<CropToolButton>()
     private var cropTool = CropTool.STRAIGHTEN
     private val toneReadout = TextView(context)
+    private val cropSizeReadout = TextView(context)
+    private val cropSizeReadoutHide = Runnable { fadeCropSizeReadout() }
+    private var lastCropOutW = -1
+    private var lastCropOutH = -1
+    private var fullSrcW = 0
+    private var fullSrcH = 0
     private val toneWheel = ToneWheelView(context)
     private val toneWheelWrap = FrameLayout(context)
     private val toneResetBtn = GlassButton(context)
@@ -401,20 +407,13 @@ class EditSheet @JvmOverloads constructor(
         buildAspectPanel()
         buildBottomPanel()
         buildTopActions()
-        // 影调参数胶囊：平时隐藏，只在拖动调节时浮在圆环上方、照片下方之间
-        toneReadout.apply {
-            textSize = 12.5f
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            maxLines = 1
-            typeface = tfMedium
-            setTextColor(Theme.palette.textBright)
-            setPadding(context.dpi(14f), 0, context.dpi(14f), 0)
-            isClickable = false
-            visibility = INVISIBLE
-            alpha = 0f
-        }
+        // 参数胶囊：平时隐藏，只在调节导致数值变化时浮在控件上方、照片下方之间
+        prepareReadoutPill(toneReadout)
         addView(toneReadout, LayoutParams(LayoutParams.WRAP_CONTENT, context.dpi(30f), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+            topMargin = 0
+        })
+        prepareReadoutPill(cropSizeReadout)
+        addView(cropSizeReadout, LayoutParams(LayoutParams.WRAP_CONTENT, context.dpi(30f), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
             topMargin = 0
         })
         ringView.visibility = INVISIBLE
@@ -430,6 +429,7 @@ class EditSheet @JvmOverloads constructor(
             updateBottomScrimHeight()
             positionAspectPanel()
             positionToneReadout()
+            positionCropSizeReadout()
         }
     }
 
@@ -565,7 +565,7 @@ class EditSheet @JvmOverloads constructor(
         }
 
     private fun buildCropToolsRow() {
-        // 与顶栏 / 三路动作按钮同尺寸（36dp）同玻璃样式；左重置、中镜像旋转、右比例
+        // 与顶栏 / 三路动作按钮同尺寸（36dp）同玻璃样式；左比例、中镜像旋转、右重置
         cropToolsRow.visibility = GONE
 
         fun styleCircle(btn: GlassButton, icon: Int, desc: String) {
@@ -578,14 +578,11 @@ class EditSheet @JvmOverloads constructor(
             Press.attach(btn, ButtonKind.SMALL)
         }
 
-        // 左：重置
-        styleCircle(cropResetBtn, R.drawable.ic_reset, "重置裁剪")
-        cropResetBtn.setOnClickListener {
-            updateCrop(CropState())
-            closeAspectPanel(animated = false)
-            haptic()
-        }
-        cropToolsRow.addView(cropResetBtn, LayoutParams(context.dpi(36f), context.dpi(36f), Gravity.START or Gravity.CENTER_VERTICAL).apply {
+        // 左：比例（面板跟着左对齐放在按钮正下方）
+        styleCircle(cropAspectBtn, R.drawable.ic_aspectratio, "裁切比例")
+        cropAspectBtn.setOnClickListener { toggleAspectPanel() }
+        aspectBtnRef = cropAspectBtn
+        cropToolsRow.addView(cropAspectBtn, LayoutParams(context.dpi(36f), context.dpi(36f), Gravity.START or Gravity.CENTER_VERTICAL).apply {
             leftMargin = context.dpi(16f)
         })
 
@@ -605,11 +602,14 @@ class EditSheet @JvmOverloads constructor(
         Press.attach(rotate, centerPill, ButtonKind.SMALL)
         cropToolsRow.addView(centerPill, LayoutParams(LayoutParams.WRAP_CONTENT, context.dpi(36f), Gravity.CENTER))
 
-        // 右：比例
-        styleCircle(cropAspectBtn, R.drawable.ic_aspectratio, "裁切比例")
-        cropAspectBtn.setOnClickListener { toggleAspectPanel() }
-        aspectBtnRef = cropAspectBtn
-        cropToolsRow.addView(cropAspectBtn, LayoutParams(context.dpi(36f), context.dpi(36f), Gravity.END or Gravity.CENTER_VERTICAL).apply {
+        // 右：重置
+        styleCircle(cropResetBtn, R.drawable.ic_reset, "重置裁剪")
+        cropResetBtn.setOnClickListener {
+            updateCrop(CropState())
+            closeAspectPanel(animated = false)
+            haptic()
+        }
+        cropToolsRow.addView(cropResetBtn, LayoutParams(context.dpi(36f), context.dpi(36f), Gravity.END or Gravity.CENTER_VERTICAL).apply {
             rightMargin = context.dpi(16f)
         })
     }
@@ -790,6 +790,9 @@ class EditSheet @JvmOverloads constructor(
             }
         }
         cropPane.addView(cropSubRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, ringPx))
+        cropSubRow.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+            if (l != ol || t != ot || r != or || b != ob) positionCropSizeReadout()
+        }
 
         angleRuler.onChangeStart = { beginAdjust(AdjustKind.ANGLE) }
         angleRuler.onChange = { v ->
@@ -920,6 +923,8 @@ class EditSheet @JvmOverloads constructor(
         intensity = 100
         crop = initialCrop
         preCrop = initialCrop
+        hideCropSizeReadout(immediate = true)
+        resetCropSizeTracking()
         this.toneAvailable = toneAvailable
         tone = if (toneAvailable) initialTone else ToneSettings()
         preTone = tone
@@ -968,6 +973,7 @@ class EditSheet @JvmOverloads constructor(
         toolButtons.forEach { it.animate().cancel() }
         toneWheel.cancelInteraction()
         hideToneReadout(immediate = true)
+        hideCropSizeReadout(immediate = true)
         previewView.cancelToneZoneHint()
         confirmSheet?.let { runCatching { it.closeQuietly() } }
         confirmSheet = null
@@ -1098,12 +1104,8 @@ class EditSheet @JvmOverloads constructor(
         for (b in toolButtons) b.refreshTone()
         updateToolButtons(false)
         toneWheel.refreshTheme()
-        toneReadout.background = pillBg(
-            15f,
-            if (p.isDark) 0xE8101012.toInt() else 0xF2FFFFFF.toInt(),
-            if (p.isDark) 0x38FFFFFF else 0x24000000
-        )
-        toneReadout.setTextColor(p.textBright)
+        refreshReadoutPillTheme(toneReadout)
+        refreshReadoutPillTheme(cropSizeReadout)
         updateToneReadout()
         updateToneZoneVisual()
         updateSelectedVisual()
@@ -1360,7 +1362,11 @@ class EditSheet @JvmOverloads constructor(
     }
 
     fun setSourceSize(w: Int, h: Int) {
-        if (w > 0 && h > 0) previewView.setSourceSize(w, h)
+        if (w > 0 && h > 0) {
+            fullSrcW = w
+            fullSrcH = h
+            previewView.setSourceSize(w, h)
+        }
     }
 
     /** HDR 源的 SDR 缩略图（SDR 滤镜芯片用）；由 ViewerActivity 异步解码后交来 */
@@ -1762,6 +1768,7 @@ class EditSheet @JvmOverloads constructor(
         bumpGlass()
         angleRuler.setValue(toolValue(cropTool), notify = false)
         updateDoneState()
+        noteCropOutputMaybeChanged()
     }
 
     private fun toolValue(t: CropTool, c: CropState = crop): Float = when (t) {
@@ -1842,6 +1849,30 @@ class EditSheet @JvmOverloads constructor(
         toneReadout.alpha = 1f
     }
 
+    /** 统一参数读数胶囊外观（影调参数 / 裁剪分辨率共用） */
+    private fun prepareReadoutPill(tv: TextView) {
+        tv.textSize = 12.5f
+        tv.gravity = Gravity.CENTER
+        tv.includeFontPadding = false
+        tv.maxLines = 1
+        tv.typeface = tfMedium
+        tv.setTextColor(Theme.palette.textBright)
+        tv.setPadding(context.dpi(14f), 0, context.dpi(14f), 0)
+        tv.isClickable = false
+        tv.visibility = INVISIBLE
+        tv.alpha = 0f
+    }
+
+    private fun refreshReadoutPillTheme(tv: TextView) {
+        val p = Theme.palette
+        tv.background = pillBg(
+            15f,
+            if (p.isDark) 0xE8101012.toInt() else 0xF2FFFFFF.toInt(),
+            if (p.isDark) 0x38FFFFFF else 0x24000000
+        )
+        tv.setTextColor(p.textBright)
+    }
+
     /** 参数胶囊固定在圆环正上方（照片下沿与圆环之间的空隙） */
     private fun positionToneReadout() {
         if (width <= 0 || height <= 0 || toneWheelWrap.visibility != VISIBLE) return
@@ -1889,6 +1920,82 @@ class EditSheet @JvmOverloads constructor(
             return
         }
         fadeToneReadout()
+    }
+
+    /** 裁剪后输出像素尺寸（基于原始完整分辨率与当前裁剪/旋转状态） */
+    private fun cropOutputSize(state: CropState = crop): IntArray {
+        val sw = if (fullSrcW > 0) fullSrcW else baseBmp?.width ?: 0
+        val sh = if (fullSrcH > 0) fullSrcH else baseBmp?.height ?: 0
+        if (sw <= 0 || sh <= 0) return intArrayOf(0, 0)
+        val o = CropMath.orientedSize(sw, sh, state.quarter)
+        return CropMath.outputSize(state, o[0], o[1])
+    }
+
+    /** 进入裁剪页 / 打开编辑时以当前尺寸为基准，不改分辨率不弹读数 */
+    private fun resetCropSizeTracking() {
+        val sz = cropOutputSize()
+        lastCropOutW = sz[0]
+        lastCropOutH = sz[1]
+    }
+
+    private fun noteCropOutputMaybeChanged() {
+        if (!isOpen() || tab != EditTab.CROP) return
+        val sz = cropOutputSize()
+        if (sz[0] <= 0 || sz[1] <= 0) return
+        if (sz[0] == lastCropOutW && sz[1] == lastCropOutH) return
+        lastCropOutW = sz[0]
+        lastCropOutH = sz[1]
+        showCropSizeReadout(sz[0], sz[1])
+    }
+
+    private fun showCropSizeReadout(w: Int, h: Int) {
+        if (!isOpen() || tab != EditTab.CROP) return
+        main.removeCallbacks(cropSizeReadoutHide)
+        cropSizeReadout.animate().cancel()
+        cropSizeReadout.text = "$w × $h"
+        positionCropSizeReadout()
+        cropSizeReadout.visibility = VISIBLE
+        cropSizeReadout.alpha = 1f
+        main.postDelayed(cropSizeReadoutHide, 1300L)
+    }
+
+    /** 裁剪分辨率读数固定在裁剪工具行正上方（图片下沿与控制区之间） */
+    private fun positionCropSizeReadout() {
+        if (width <= 0 || height <= 0 || cropPane.visibility != VISIBLE || cropSubRow.visibility != VISIBLE) return
+        val loc = IntArray(2)
+        val rootLoc = IntArray(2)
+        cropSubRow.getLocationInWindow(loc)
+        getLocationInWindow(rootLoc)
+        val rowTop = loc[1] - rootLoc[1]
+        if (rowTop <= 0) return
+        val lp = cropSizeReadout.layoutParams as? LayoutParams ?: return
+        val h = lp.height.takeIf { it > 0 } ?: context.dpi(30f)
+        val want = (rowTop - h - context.dpi(8f)).coerceAtLeast(context.dpi(8f))
+        if (lp.topMargin != want) {
+            lp.topMargin = want
+            cropSizeReadout.layoutParams = lp
+        }
+    }
+
+    private fun fadeCropSizeReadout() {
+        if (tab != EditTab.CROP || cropSizeReadout.visibility != VISIBLE) return
+        cropSizeReadout.animate().cancel()
+        cropSizeReadout.animate().alpha(0f).setDuration(480L).setInterpolator(Curves.Decel)
+            .withEndAction {
+                cropSizeReadout.visibility = INVISIBLE
+                cropSizeReadout.alpha = 0f
+            }.start()
+    }
+
+    private fun hideCropSizeReadout(immediate: Boolean = false) {
+        main.removeCallbacks(cropSizeReadoutHide)
+        cropSizeReadout.animate().cancel()
+        if (immediate || cropSizeReadout.visibility != VISIBLE) {
+            cropSizeReadout.visibility = INVISIBLE
+            cropSizeReadout.alpha = 0f
+            return
+        }
+        fadeCropSizeReadout()
     }
 
     private fun updateToneReadout() {
@@ -2075,9 +2182,11 @@ class EditSheet @JvmOverloads constructor(
             toneWheel.cancelInteraction()
         }
         hideToneReadout(immediate = true)
+        hideCropSizeReadout(immediate = true)
         if (t == EditTab.CROP) {
             // 裁切编辑只认完整画面（filteredBmp / baseBmp），不能把已裁好的小图再当整图裁一次
             dropCroppedPreview()
+            resetCropSizeTracking()
         } else if (cropStripDirty) {
             // 从裁切返回滤镜 / 影调：先用旧的完整滤镜图按新裁切同步出帧，再异步重算高清
             dropCroppedPreview()
@@ -2109,6 +2218,7 @@ class EditSheet @JvmOverloads constructor(
             previewView.enterCropIdleMask()
             previewView.scheduleCropFit(140L)
             previewView.scheduleDetailRefresh()
+            post { positionCropSizeReadout() }
         } else if (t.isTone) {
             updateToneZoneVisual()
             updateToneHistoryButtons()
@@ -4619,6 +4729,7 @@ class EditSheet @JvmOverloads constructor(
                 cropStripDirty = true
                 chipsCropDirty = true
                 updateDoneState()
+                noteCropOutputMaybeChanged()
             }
             invalidate()
             scheduleDetailRefresh()
@@ -4662,6 +4773,7 @@ class EditSheet @JvmOverloads constructor(
                 cropStripDirty = true
                 chipsCropDirty = true
                 updateDoneState()
+                noteCropOutputMaybeChanged()
             }
             invalidate()
             scheduleDetailRefresh()
@@ -4735,6 +4847,7 @@ class EditSheet @JvmOverloads constructor(
                     cropStripDirty = true
                     chipsCropDirty = true
                     updateDoneState()
+                    noteCropOutputMaybeChanged()
                     invalidate()
                 }
                 MotionEvent.ACTION_POINTER_UP -> {
