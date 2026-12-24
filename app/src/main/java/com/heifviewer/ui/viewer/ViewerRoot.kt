@@ -89,6 +89,8 @@ class ViewerRoot @JvmOverloads constructor(
         fun onLiveChipPressDown() {}
         /** 手指落到照片上（不在药丸上）：按钮起播的那一份要就地收住 */
         fun onPhotoTouchDown() {}
+        /** 双指或双击把照片放大：查看器收起全部浮层，渐隐进入沉浸模式 */
+        fun onPhotoZoomIn() {}
         fun onDismissStarted()
         /** 有手指/动画在动：外层据此短暂升到 120Hz，静下来再收回 */
         fun onMotionActive() {}
@@ -349,7 +351,8 @@ class ViewerRoot @JvmOverloads constructor(
         val d = deck ?: return false
         d.stopSettle()
         if (d.shift != 0f) d.snapHome()
-        d.currentSurface()?.toggleZoom(x, y)
+        val zoomIn = d.currentSurface()?.toggleZoom(x, y) == true
+        if (zoomIn) host?.onPhotoZoomIn()
         host?.onMotionActive()
         return true
     }
@@ -711,7 +714,10 @@ class ViewerRoot @JvmOverloads constructor(
                 if (pinchOut) {
                     updatePinchOut(f, focusX(ev), focusY(ev))
                 } else {
-                    deck?.currentSurface()?.pinchBy(f, focusX(ev), focusY(ev))
+                    val s = deck?.currentSurface()
+                    s?.pinchBy(f, focusX(ev), focusY(ev))
+                    // 双指正在把照片放大：浮层随缩放渐隐，直接进入沉浸模式
+                    if (s != null && f > 1.03f && s.scale > 1.015f) host?.onPhotoZoomIn()
                 }
             }
             return

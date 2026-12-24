@@ -1069,9 +1069,11 @@ import kotlin.math.roundToInt
     /**
      * 双击：未放大时，横屏照片（宽 > 高）直接放大到填满屏幕，竖屏照片放大 2×；
      * 已处于任何放大状态时双击回到适应屏幕；都以双击点为锚点缩放。
+     *
+     * @return true 表示这次是「放大」；查看器据此收起全部浮层进入沉浸模式。
      */
-    fun toggleZoom(tapX: Float, tapY: Float) {
-        if (fitW <= 0f) return
+    fun toggleZoom(tapX: Float, tapY: Float): Boolean {
+        if (fitW <= 0f) return false
         val upper = maxScale.coerceAtLeast(1f)
         val target = if (scale > 1.01f) {
             1f
@@ -1079,12 +1081,13 @@ import kotlin.math.roundToInt
             val want = if (imgW > imgH) fillScale else 2f
             minOf(want, upper).let { if (it > 1.01f) it else 1f }
         }
-        if (abs(target - scale) < 0.001f) return
+        if (abs(target - scale) < 0.001f) return false
 
         // 点到哪里就以哪里为锚放大，全程那块像素钉在手指下。
         // 走可中断的对数弹簧：约 300–340ms 收齐；双击中途再点会接住当前速度反向，
         // 不再像原来的 480ms 定长动画那样慢半拍、打断还会顿一下。
         springZoomTo(target, tapX, tapY)
+        return target > 1.01f
     }
 
     /**

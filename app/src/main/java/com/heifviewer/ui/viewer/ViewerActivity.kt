@@ -1368,10 +1368,17 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
         }
     }
 
-    /**
-     * 大图模式 = 主题底（浅色白 / 深色近黑）+ 顶栏 + 底部缩略条；
-     * 沉浸模式 = 纯黑、零 UI。
-     * 两套只换底色和浮层，照片几何一动不动。
+    override fun onPhotoZoomIn() {
+        if (videoActive || immersive) return
+        // 放大照片时直接切到沉浸模式：顶栏、缩略条、底栏和系统栏一起淡出，
+        // 背景同步收成纯黑，和单击切换沉浸是同一套过渡
+        immersive = true
+        applyMode(true)
+    }
+
+    /** 大图模式 = 主题底（浅色白 / 深色近黑）+ 顶栏 + 底部缩略条；
+     *  沉浸模式 = 纯黑、零 UI。
+     *  两套只换底色和浮层，照片几何一动不动。
      */
     private fun applyMode(animate: Boolean) {
         val big = !immersive
@@ -1380,10 +1387,10 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
             scrimColor = bg
             scrim.setBackgroundColor(bg)
         }
+        chromeVisible = big
         setSystemBarsVisible(big)
         chromeTimer?.let { main.removeCallbacks(it) }
         chromeTimer = null
-        chromeVisible = big
         chrome.setShown(big)
         if (big && windowOpaque) window.setBackgroundDrawable(ColorDrawable(bg))
         if (!big) window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
