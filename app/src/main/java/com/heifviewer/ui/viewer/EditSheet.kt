@@ -593,7 +593,7 @@ class EditSheet @JvmOverloads constructor(
             haptic()
         }
         val rotate = toolLeaf(R.drawable.ic_rotate_left, "逆时针旋转 90°") {
-            updateCrop(CropMath.rotate270(crop))
+            updateCrop(CropMath.rotate270(crop), forceReadout = true)
             haptic()
         }
         centerPill.addView(flip, LinearLayout.LayoutParams(context.dpi(34f), context.dpi(34f)))
@@ -803,7 +803,8 @@ class EditSheet @JvmOverloads constructor(
                     CropTool.VERTICAL -> crop.copy(vPersp = v)
                     CropTool.HORIZONTAL -> crop.copy(hPersp = v)
                 }
-                updateCrop(next)
+                // 拉直 / 垂直透视 / 水平透视都会参与几何变形与重采样，读数需要跟随实时显示
+                updateCrop(next, forceReadout = true)
                 if (adjustKind == AdjustKind.ANGLE) {
                     ringView.setValue(formatNoUnit(v), progressFor(cropTool, v))
                 }
@@ -1757,7 +1758,7 @@ class EditSheet @JvmOverloads constructor(
         return CropMath.orientedSize(b.width, b.height, crop.quarter)
     }
 
-    private fun updateCrop(state: CropState) {
+    private fun updateCrop(state: CropState, forceReadout: Boolean = false) {
         crop = state
         cropStripDirty = true
         chipsCropDirty = true
@@ -1768,7 +1769,7 @@ class EditSheet @JvmOverloads constructor(
         bumpGlass()
         angleRuler.setValue(toolValue(cropTool), notify = false)
         updateDoneState()
-        noteCropOutputMaybeChanged()
+        if (forceReadout) showCurrentCropSizeReadout() else noteCropOutputMaybeChanged()
     }
 
     private fun toolValue(t: CropTool, c: CropState = crop): Float = when (t) {
@@ -1943,6 +1944,15 @@ class EditSheet @JvmOverloads constructor(
         val sz = cropOutputSize()
         if (sz[0] <= 0 || sz[1] <= 0) return
         if (sz[0] == lastCropOutW && sz[1] == lastCropOutH) return
+        lastCropOutW = sz[0]
+        lastCropOutH = sz[1]
+        showCropSizeReadout(sz[0], sz[1])
+    }
+
+    private fun showCurrentCropSizeReadout() {
+        if (!isOpen() || tab != EditTab.CROP) return
+        val sz = cropOutputSize()
+        if (sz[0] <= 0 || sz[1] <= 0) return
         lastCropOutW = sz[0]
         lastCropOutH = sz[1]
         showCropSizeReadout(sz[0], sz[1])
