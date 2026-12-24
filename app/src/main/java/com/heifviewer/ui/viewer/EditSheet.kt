@@ -67,19 +67,12 @@ import kotlin.math.roundToInt
 
 
 enum class EditTab {
-    FILTER, CROP, SHADOW, MIDTONE, HIGHLIGHT;
+    FILTER, CROP, TONE;
 
-    /** 阴影 / 中间调 / 高光三个分区页 */
-    val isTone: Boolean get() = this == SHADOW || this == MIDTONE || this == HIGHLIGHT
+    /** 影调页（阴影 / 中间调 / 高光三分区合并在同一页） */
+    val isTone: Boolean get() = this == TONE
     /** 影调页（三分区） */
     val isToneAdjust: Boolean get() = isTone
-    /** 影调分区编号：0 阴影 / 1 中间调 / 2 高光 */
-    val zoneIndex: Int get() = when (this) {
-        SHADOW -> 0
-        MIDTONE -> 1
-        HIGHLIGHT -> 2
-        else -> 0
-    }
 }
 
 private enum class AdjustKind { NONE, ANGLE }
@@ -155,7 +148,6 @@ class EditSheet @JvmOverloads constructor(
     private val topBar = FrameLayout(context)
     private val closeBtn = GlassButton(context)
     private val title = TextView(context)
-    private val compareBtn = GlassButton(context)
     private val topActions = FrameLayout(context)
     private val cropResetBtn = GlassButton(context)
     private val cropAspectBtn = GlassButton(context)
@@ -189,7 +181,16 @@ class EditSheet @JvmOverloads constructor(
     private val toneWheel = ToneWheelView(context)
     private val toneWheelWrap = FrameLayout(context)
     private val toneResetBtn = GlassButton(context)
-    private val toneCompareBtn = GlassButton(context)
+    private val toneHistoryPill = GlassShell(context)
+    private val toneZonePill = GlassShell(context)
+    private val toneZoneSegs = ArrayList<TextView>()
+    private var toneUndoBtn: ImageView? = null
+    private var toneRedoBtn: ImageView? = null
+    /** 仅记录影调参数变化：拖动松手 / 重置入栈，切换分区不入栈 */
+    private val toneHistory = ArrayList<ToneSettings>()
+    private var toneHistoryIndex = -1
+    /** 当前正在调整的影调分区：0 阴影 / 1 中间调 / 2 高光 */
+    private var toneZone = 0
     private var toneWheelSize = 0
     /** 当前正在拖的控件：圆环 / 饱和度弧条 / 亮度弧条，决定顶部只显示对应参数 */
     private var toneAdjustMode = ToneWheelView.MODE_WHEEL
@@ -205,9 +206,7 @@ class EditSheet @JvmOverloads constructor(
     private val modeBar = GlassShell(context)
     private val tabFilter = LinearLayout(context)
     private val tabCrop = LinearLayout(context)
-    private val tabShadow = LinearLayout(context)
-    private val tabMid = LinearLayout(context)
-    private val tabHigh = LinearLayout(context)
+    private val tabTone = LinearLayout(context)
 
     private var tab: EditTab = EditTab.FILTER
     private var selection = 0
@@ -380,33 +379,6 @@ class EditSheet @JvmOverloads constructor(
         }
         Press.attach(doneBtn, ButtonKind.SMALL)
 
-        // 滤镜页右上角「按住看原图」：与三路 / 裁剪顶部按钮同尺寸、同位置
-        // 按住看原图：纯图标玻璃按钮，按住切原图，松手回到当前滤镜
-        compareBtn.iconRes = R.drawable.ic_view_original
-        compareBtn.iconTint(Color.WHITE)
-        compareBtn.iconInset(8.5f)
-        compareBtn.isClickable = true
-        compareBtn.contentDescription = "按住查看原图"
-        prepareGlass(compareBtn)
-        compareBtn.setOnTouchListener { _, ev ->
-            Press.feed(compareBtn, ev, ButtonKind.SMALL.pressScale)
-            when (ev.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> {
-                    if (compareActive()) {
-                        previewView.setComparing(true)
-                        compareBtn.contentAlpha = 0.55f
-                    }
-                    true
-                }
-                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                    previewView.setComparing(false)
-                    compareBtn.contentAlpha = if (compareActive()) 1f else 0.35f
-                    true
-                }
-                else -> true
-            }
-        }
-
         val rightActions = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -442,7 +414,7 @@ class EditSheet @JvmOverloads constructor(
             alpha = 0f
         }
         addView(toneReadout, LayoutParams(LayoutParams.WRAP_CONTENT, context.dpi(30f), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-            topMargin = topInsetPx + context.dpi(59f)
+            topMargin = topInsetPx + context.dpi(100f)
         })
         ringView.visibility = INVISIBLE
         ringView.alpha = 0f
@@ -458,25 +430,81 @@ class EditSheet @JvmOverloads constructor(
         }
     }
 
-    /** 顶栏下方统一动作区：左重置、右原图/比例，裁剪的镜像旋转居中；三页按钮同尺寸同位置同玻璃样式 */
+    /**
+     * 顶栏下方统一动作区：
+     * 裁剪＝左重置 / 中镜像旋转 / 右比例；
+     * 影调＝左撤销+重做胶囊 / 中阴影·中间调·高光胶囊 / 右重置。
+     * 全部复用玻璃胶囊与统一按钮规格；滤镜页不放按钮。
+     */
     private fun buildTopActions() {
         val size = context.dpi(36f)
         val edge = context.dpi(16f)
         topActions.removeAllViews()
         topActions.addView(cropToolsRow, LayoutParams(LayoutParams.MATCH_PARENT, size))
-        topActions.addView(toneResetBtn, LayoutParams(size, size, Gravity.START or Gravity.CENTER_VERTICAL).apply {
+
+        // 左：撤销 + 重做，共用一整颗玻璃胶囊（与裁剪中段胶囊同一套组件）
+        toneHistoryPill.orientation = LinearLayout.HORIZONTAL
+        toneHistoryPill.gravity = Gravity.CENTER_VERTICAL
+        toneHistoryPill.setPadding(context.dpi(1f), 0, context.dpi(1f), 0)
+        prepareGlass(toneHistoryPill)
+        val undo = toolLeaf(R.drawable.ic_restore_sf, "撤销") {
+            stepToneHistory(-1)
+            haptic()
+        }
+        val redo = toolLeaf(R.drawable.ic_redo_sf, "重做") {
+            stepToneHistory(1)
+            haptic()
+        }
+        toneUndoBtn = undo
+        toneRedoBtn = redo
+        toneHistoryPill.addView(undo, LinearLayout.LayoutParams(context.dpi(34f), context.dpi(34f)))
+        toneHistoryPill.addView(redo, LinearLayout.LayoutParams(context.dpi(34f), context.dpi(34f)))
+        Press.attach(undo, toneHistoryPill, ButtonKind.SMALL)
+        Press.attach(redo, toneHistoryPill, ButtonKind.SMALL)
+        topActions.addView(toneHistoryPill, LayoutParams(LayoutParams.WRAP_CONTENT, size, Gravity.START or Gravity.CENTER_VERTICAL).apply {
             leftMargin = edge
         })
-        topActions.addView(toneCompareBtn, LayoutParams(size, size, Gravity.END or Gravity.CENTER_VERTICAL).apply {
-            rightMargin = edge
-        })
-        topActions.addView(compareBtn, LayoutParams(size, size, Gravity.END or Gravity.CENTER_VERTICAL).apply {
+
+        // 中：阴影 / 中间调 / 高光分段胶囊；每次按下都先触发对应分区的颜色标识
+        toneZonePill.orientation = LinearLayout.HORIZONTAL
+        toneZonePill.gravity = Gravity.CENTER_VERTICAL
+        toneZonePill.setPadding(context.dpi(2f), context.dpi(2f), context.dpi(2f), context.dpi(2f))
+        prepareGlass(toneZonePill)
+        toneZoneSegs.clear()
+        val labels = arrayOf("阴影", "中间调", "高光")
+        for (i in labels.indices) {
+            val tv = TextView(context).apply {
+                text = labels[i]
+                textSize = 12.5f
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                maxLines = 1
+                typeface = tfMedium
+                isClickable = true
+                isFocusable = true
+                contentDescription = labels[i]
+                setOnTouchListener { _, ev ->
+                    Press.feed(toneZonePill, ev, ButtonKind.SEGMENTED.pressScale)
+                    if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN && tab.isTone) {
+                        previewView.showToneZoneHint(i)
+                    }
+                    false
+                }
+                setOnClickListener { selectToneZone(i) }
+            }
+            toneZoneSegs.add(tv)
+            toneZonePill.addView(tv, LinearLayout.LayoutParams(0, context.dpi(32f), 1f))
+        }
+        topActions.addView(toneZonePill, LayoutParams(context.dpi(178f), size, Gravity.CENTER))
+
+        // 右：重置当前影调
+        topActions.addView(toneResetBtn, LayoutParams(size, size, Gravity.END or Gravity.CENTER_VERTICAL).apply {
             rightMargin = edge
         })
         cropToolsRow.visibility = GONE
+        toneHistoryPill.visibility = GONE
+        toneZonePill.visibility = GONE
         toneResetBtn.visibility = GONE
-        toneCompareBtn.visibility = GONE
-        compareBtn.visibility = GONE
         addView(topActions, LayoutParams(LayoutParams.MATCH_PARENT, size, Gravity.TOP).apply {
             topMargin = topInsetPx + context.dpi(56f)
         })
@@ -778,48 +806,23 @@ class EditSheet @JvmOverloads constructor(
         toneWheel.onChangeEnd = {
             scheduleToneReadoutHide()
             haptic()
+            pushToneHistory()
             onToneChanged?.invoke(tone, true)
         }
         toneWheelWrap.removeAllViews()
         toneWheelWrap.addView(toneWheel, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        // 重置 / 原图：与顶栏同款圆形玻璃按钮，贴近屏幕左右边缘，顶部对齐色轮顶部
-        fun styleToneAction(btn: GlassButton, icon: Int, desc: String) {
-            btn.iconRes = icon
-            btn.iconTint(Color.WHITE)
-            btn.iconInset(7.5f)
-            btn.isClickable = true
-            btn.contentDescription = desc
-            prepareGlass(btn)
-            Press.attach(btn, ButtonKind.SMALL)
-        }
-        styleToneAction(toneResetBtn, R.drawable.ic_reset, "重置当前影调")
+        // 重置：与顶栏同款圆形玻璃按钮，放在上部工具栏右侧
+        toneResetBtn.iconRes = R.drawable.ic_reset
+        toneResetBtn.iconTint(Color.WHITE)
+        toneResetBtn.iconInset(7.5f)
+        toneResetBtn.isClickable = true
+        toneResetBtn.contentDescription = "重置当前影调"
+        prepareGlass(toneResetBtn)
+        Press.attach(toneResetBtn, ButtonKind.SMALL)
         toneResetBtn.setOnClickListener {
             if (!tab.isTone) return@setOnClickListener
             haptic()
             resetToneZone()
-        }
-        styleToneAction(toneCompareBtn, R.drawable.ic_view_original, "按住查看原图")
-        // 半黑半白的方形原图图标本身比较满，再收一点点，和旁边的重置图标视觉大小更协调
-        toneCompareBtn.iconInset(8.5f)
-        toneCompareBtn.setOnTouchListener { _, ev ->
-            Press.feed(toneCompareBtn, ev, ButtonKind.SMALL.pressScale)
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    if (compareActive()) {
-                        haptic()
-                        previewView.setComparing(true)
-                        toneCompareBtn.contentAlpha = 0.55f
-                    }
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    previewView.setComparing(false)
-                    toneCompareBtn.contentAlpha = if (compareActive()) 1f else 0.35f
-                    updateCompareState()
-                    true
-                }
-                else -> true
-            }
         }
         tonePane.addView(toneWheelWrap, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, toneWheelSize + context.dpi(20f)))
 
@@ -865,13 +868,11 @@ class EditSheet @JvmOverloads constructor(
         }
         setupTab(tabFilter, R.drawable.ic_camera_filters, "滤镜") { switchTab(EditTab.FILTER) }
         setupTab(tabCrop, R.drawable.ic_crop_rotate, "裁剪") { switchTab(EditTab.CROP) }
-        setupTab(tabShadow, R.drawable.ic_tone_shadow, "阴影") { switchTab(EditTab.SHADOW) }
-        setupTab(tabMid, R.drawable.ic_tone_mid, "中间调") { switchTab(EditTab.MIDTONE) }
-        setupTab(tabHigh, R.drawable.ic_tone_highlight, "高光") { switchTab(EditTab.HIGHLIGHT) }
-        val allTabs = listOf(tabFilter, tabCrop, tabShadow, tabMid, tabHigh)
+        setupTab(tabTone, R.drawable.ic_slider_horizontal_3, "影调") { switchTab(EditTab.TONE) }
+        val allTabs = listOf(tabFilter, tabCrop, tabTone)
         for (t in allTabs) {
             Press.attach(t, modeBar, ButtonKind.BOTTOM_NAV)
-            modeBar.addView(t, LinearLayout.LayoutParams(context.dpi(50f), context.dpi(50f)))
+            modeBar.addView(t, LinearLayout.LayoutParams(context.dpi(64f), context.dpi(50f)))
         }
         bottomPanel.addView(modeBar, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, context.dpi(54f)).apply {
             topMargin = context.dpi(8f)
@@ -900,6 +901,8 @@ class EditSheet @JvmOverloads constructor(
         this.toneAvailable = toneAvailable
         tone = if (toneAvailable) initialTone else ToneSettings()
         preTone = tone
+        toneZone = 0
+        resetToneHistory()
         clearCompareBaseline()
         syncToneControls()
         updateToneTabVisibility()
@@ -908,7 +911,6 @@ class EditSheet @JvmOverloads constructor(
         previewView.resetFilterZoom()
         previewView.resetCropView()
         previewView.resetDetail()
-        updateCompareState()
         cropTool = CropTool.STRAIGHTEN
         configureRulerForTool()
         updateToolButtons(false)
@@ -1030,7 +1032,7 @@ class EditSheet @JvmOverloads constructor(
             topActions.layoutParams = it
         }
         (toneReadout.layoutParams as? LayoutParams)?.let {
-            it.topMargin = topPx + context.dpi(59f)
+            it.topMargin = topPx + context.dpi(100f)
             toneReadout.layoutParams = it
         }
         bottomPanel.setPadding(0, context.dpi(10f), 0, bottomPx + context.dpi(10f))
@@ -1054,11 +1056,9 @@ class EditSheet @JvmOverloads constructor(
         bottomPanel.background = null
         title.setTextColor(p.textBright)
         closeBtn.iconTint(p.textBright)
-        compareBtn.iconTint(p.textBright)
         cropResetBtn.iconTint(p.textBright)
         cropAspectBtn.iconTint(p.textBright)
         toneResetBtn.iconTint(p.textBright)
-        toneCompareBtn.iconTint(p.textBright)
         doneBtn.labelColor = Color.WHITE
         val neutralTint = editGlassTint()
         for (g in editGlasses) {
@@ -1084,6 +1084,7 @@ class EditSheet @JvmOverloads constructor(
         )
         toneReadout.setTextColor(p.textBright)
         updateToneReadout()
+        updateToneZoneVisual()
         updateSelectedVisual()
         updateAspectLabel()
         updateTabVisual()
@@ -1139,8 +1140,7 @@ class EditSheet @JvmOverloads constructor(
 
     private fun compareDesiredParams(): Triple<Int, Int, ToneSettings>? = when (tab) {
         EditTab.FILTER -> Triple(0, 0, tone)
-        EditTab.SHADOW, EditTab.MIDTONE, EditTab.HIGHLIGHT ->
-            Triple(selection, intensity, tone.resetZone(tab.zoneIndex))
+        EditTab.TONE -> Triple(selection, intensity, tone.resetZone(toneZone))
         else -> null
     }
 
@@ -1544,7 +1544,6 @@ class EditSheet @JvmOverloads constructor(
         previewView.onFilterSwitched()
         runCatching { chipViews.firstOrNull { it.sel == idx }?.box?.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
         updateSelectedVisual()
-        updateCompareState()
         if (!fromStrip) scrollToSelected(true)
         updateDoneState()
         onFilterChanged?.invoke(selection, if (selection > 0) 100 else 0, final)
@@ -1855,7 +1854,7 @@ class EditSheet @JvmOverloads constructor(
     private fun updateToneReadout() {
         if (!tab.isTone) return
         val p = Theme.palette
-        val z = tab.zoneIndex
+        val z = toneZone
         val l = tone.get(z, 0); val sa = tone.get(z, 1); val hu = tone.get(z, 2); val am = tone.get(z, 3)
         toneReadout.text = when (toneAdjustMode) {
             ToneWheelView.MODE_SAT -> "饱和度 ${signedText(sa)}"
@@ -1872,23 +1871,105 @@ class EditSheet @JvmOverloads constructor(
 
     private fun syncToneControls() {
         if (tab.isTone) {
-            val z = tab.zoneIndex
+            val z = toneZone
             toneWheel.setValue(z, tone.get(z, 0), tone.get(z, 1), tone.get(z, 2), tone.get(z, 3))
         }
         updateToneReadout()
+    }
+
+    private fun updateToneZoneVisual() {
+        val p = Theme.palette
+        val accent = p.accent
+        val idle = if (p.isDark) 0xCCFFFFFF.toInt() else p.segMuted
+        for ((i, tv) in toneZoneSegs.withIndex()) {
+            val on = i == toneZone
+            tv.background = if (on) GradientDrawable().apply {
+                cornerRadius = context.dp(16f)
+                setColor(p.knobFill)
+            } else null
+            tv.setTextColor(if (on) accent else idle)
+            tv.typeface = if (on) tfMedium else tfRegular
+        }
+    }
+
+    /** 切换阴影 / 中间调 / 高光分区：不重走整页 switchTab，控件与高清细节原地刷新 */
+    private fun selectToneZone(z: Int) {
+        if (!tab.isTone || z !in 0..2) return
+        toneWheel.cancelInteraction()
+        hideToneReadout(immediate = true)
+        val changed = toneZone != z
+        toneZone = z
+        updateToneZoneVisual()
+        syncToneControls()
+        // 每次点击或按住分区都触发对应分区颜色标识（重复点当前分区也重新播放）
+        previewView.showToneZoneHint(z)
+        prepareCompareBaseline()
+        previewView.scheduleDetailRefresh()
+        if (changed) haptic()
+    }
+
+    private fun resetToneHistory() {
+        toneHistory.clear()
+        toneHistory.add(tone)
+        toneHistoryIndex = 0
+        updateToneHistoryButtons()
+    }
+
+    private fun pushToneHistory() {
+        if (toneHistoryIndex < 0 || toneHistory.isEmpty()) {
+            resetToneHistory()
+            return
+        }
+        if (toneHistory[toneHistoryIndex] == tone) {
+            updateToneHistoryButtons()
+            return
+        }
+        while (toneHistory.size > toneHistoryIndex + 1) toneHistory.removeAt(toneHistory.size - 1)
+        toneHistory.add(tone)
+        toneHistoryIndex = toneHistory.size - 1
+        updateToneHistoryButtons()
+    }
+
+    private fun updateToneHistoryButtons() {
+        val canUndo = toneHistoryIndex > 0
+        val canRedo = toneHistoryIndex >= 0 && toneHistoryIndex < toneHistory.size - 1
+        toneUndoBtn?.let {
+            it.isEnabled = canUndo
+            it.alpha = if (canUndo) 1f else 0.35f
+        }
+        toneRedoBtn?.let {
+            it.isEnabled = canRedo
+            it.alpha = if (canRedo) 1f else 0.35f
+        }
+    }
+
+    /** 撤销 / 重做只回放影调参数历史；当前所在分区保持不变 */
+    private fun stepToneHistory(delta: Int) {
+        if (!tab.isTone || toneHistory.isEmpty()) return
+        val ni = (toneHistoryIndex + delta).coerceIn(0, toneHistory.size - 1)
+        if (ni == toneHistoryIndex) return
+        toneHistoryIndex = ni
+        toneWheel.cancelInteraction()
+        hideToneReadout(immediate = true)
+        tone = toneHistory[ni]
+        syncToneControls()
+        updateToneHistoryButtons()
+        previewView.onToneChanged(true)
+        updateDoneState()
+        prepareCompareBaseline()
+        onToneChanged?.invoke(tone, true)
     }
 
     private fun commitToneChanged(final: Boolean) {
         previewView.onToneChanged(final)
         updateToneReadout()
         updateDoneState()
-        updateCompareState()
         onToneChanged?.invoke(tone, final)
     }
 
     private fun onWheelChanged(lum: Int, sat: Int, hue: Int, amt: Int) {
         if (!tab.isTone) return
-        val z = tab.zoneIndex
+        val z = toneZone
         var next = tone
         if (next.get(z, 0) != lum) next = next.with(z, 0, lum)
         if (next.get(z, 1) != sat) next = next.with(z, 1, sat)
@@ -1901,34 +1982,26 @@ class EditSheet @JvmOverloads constructor(
 
     private fun resetToneZone() {
         if (!tab.isTone) return
-        val z = tab.zoneIndex
+        val z = toneZone
         if (tone.get(z, 0) == 0 && tone.get(z, 1) == 0 && tone.get(z, 3) == 0) return
         tone = tone.resetZone(z)
         syncToneControls()
         commitToneChanged(true)
+        pushToneHistory()
     }
 
     /**
-     * 原图按钮只对比「当前页参数归零」：滤镜页看是否有可见滤镜，
-     * 阴影 / 中间调 / 高光页只看当前这一路是否调过。
+     * 长按图片对比仍沿用「当前页参数归零」：滤镜页看是否有可见滤镜，
+     * 影调页看当前这一路是否调过。
      */
     private fun compareActive(): Boolean = when (tab) {
         EditTab.FILTER -> selection > 0 && intensity > 0
-        EditTab.SHADOW, EditTab.MIDTONE, EditTab.HIGHLIGHT -> tone.zoneActive(tab.zoneIndex)
+        EditTab.TONE -> tone.zoneActive(toneZone)
         else -> false
     }
 
-    private fun updateCompareState() {
-        val active = compareActive()
-        compareBtn.contentAlpha = if (active) 1f else 0.35f
-        toneCompareBtn.contentAlpha = if (active) 1f else 0.35f
-    }
-
     private fun updateToneTabVisibility() {
-        val v = if (toneAvailable) VISIBLE else GONE
-        tabShadow.visibility = v
-        tabMid.visibility = v
-        tabHigh.visibility = v
+        tabTone.visibility = if (toneAvailable) VISIBLE else GONE
     }
 
     // ------------------------------------------------------------------ Tab 切换 / 公共
@@ -1949,17 +2022,13 @@ class EditSheet @JvmOverloads constructor(
         title.text = when (t) {
             EditTab.FILTER -> "滤镜"
             EditTab.CROP -> "裁剪"
-            EditTab.SHADOW -> "阴影"
-            EditTab.MIDTONE -> "中间调"
-            EditTab.HIGHLIGHT -> "高光"
+            EditTab.TONE -> "影调"
         }
-        compareBtn.visibility = if (t == EditTab.FILTER) VISIBLE else GONE
         cropToolsRow.visibility = if (t == EditTab.CROP) VISIBLE else GONE
+        toneHistoryPill.visibility = if (t.isTone) VISIBLE else GONE
+        toneZonePill.visibility = if (t.isTone) VISIBLE else GONE
         toneResetBtn.visibility = if (t.isTone) VISIBLE else GONE
-        toneCompareBtn.visibility = if (t.isTone) VISIBLE else GONE
-        if (t == EditTab.FILTER) {
-            compareBtn.bringToFront()
-        } else {
+        if (!t.isTone) {
             previewView.setComparing(false)
             toneWheel.cancelInteraction()
         }
@@ -1990,7 +2059,6 @@ class EditSheet @JvmOverloads constructor(
         if (t != EditTab.CROP) closeAspectPanel(animated = false)
         updateTabVisual()
         updateDoneState()
-        updateCompareState()
         bumpGlass()
         if (t == EditTab.CROP) {
             updateAspectLabel()
@@ -2000,8 +2068,10 @@ class EditSheet @JvmOverloads constructor(
             previewView.scheduleCropFit(140L)
             previewView.scheduleDetailRefresh()
         } else if (t.isTone) {
+            updateToneZoneVisual()
+            updateToneHistoryButtons()
             syncToneControls()
-            if (changed) previewView.showToneZoneHint(t.zoneIndex)
+            if (changed) previewView.showToneZoneHint(toneZone)
             if (!crop.isIdentity) onDetailTabShown?.invoke()
             previewView.scheduleDetailRefresh()
         } else {
@@ -2036,9 +2106,7 @@ class EditSheet @JvmOverloads constructor(
         }
         style(tabFilter, tab == EditTab.FILTER)
         style(tabCrop, tab == EditTab.CROP)
-        style(tabShadow, tab == EditTab.SHADOW)
-        style(tabMid, tab == EditTab.MIDTONE)
-        style(tabHigh, tab == EditTab.HIGHLIGHT)
+        style(tabTone, tab == EditTab.TONE)
     }
 
     private fun haptic() {
