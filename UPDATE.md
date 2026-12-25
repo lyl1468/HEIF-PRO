@@ -5,13 +5,14 @@ App 内设置菜单的「检查更新」读取 GitHub Releases 最新 release �
 ## 1. 打包时注入更新源
 
 ```bash
-./gradlew assembleRelease \
-  -PupdateManifestUrl=https://github.com/lyl1468/HEIF-PRO/releases/latest/download/update.json \
-  -PupdateFallbackUrl=https://pan.baidu.com/s/xxxx?pwd=abcd
+./gradlew assembleRelease
+# 需要临时覆盖时再传参数：
+# -PupdateManifestUrl=https://github.com/lyl1468/HEIF-PRO/releases/latest/download/update.json
+# -PupdateFallbackUrl=https://pan.baidu.com/s/5sjZL9SMw8Drg3YNvYyuKSQ
 ```
 
-- `updateManifestUrl` 不传时是占位地址（检查更新会提示更新源尚未配置），正式包必须传。
-- `updateFallbackUrl` 可留空；留空时界面不显示「百度网盘下载」按钮。
+- `updateManifestUrl` 默认指向 `https://github.com/lyl1468/HEIF-PRO/releases/latest/download/update.json`。
+- `updateFallbackUrl` 默认指向当前百度网盘分享链接；也可以留空覆盖，此时界面不显示「百度网盘下载」按钮。
 - 更新源必须 HTTPS；只有 `http://192.168.*` / `10.*` / `localhost` 这类局域网地址允许明文，仅用于真机联调。
 - 版本号默认来自 `app/build.gradle.kts`，联调可用 `-PappVersionCode=590 -PappVersionName=1.5.303` 覆盖。
 
@@ -33,7 +34,7 @@ cat > update.json <<JSON
   "apkUrl": "https://github.com/lyl1468/HEIF-PRO/releases/download/v1.5.302/HEIF-PRO-1.5.302.apk",
   "sha256": "$SHA",
   "size": $SIZE,
-  "fallbackUrl": "https://pan.baidu.com/s/xxxx?pwd=abcd"
+  "fallbackUrl": "https://pan.baidu.com/s/5sjZL9SMw8Drg3YNvYyuKSQ"
 }
 JSON
 ```

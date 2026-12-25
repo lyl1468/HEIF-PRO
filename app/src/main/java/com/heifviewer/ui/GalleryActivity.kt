@@ -29,6 +29,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.heifviewer.R
 import com.heifviewer.ui.viewer.DeleteSheet
+import com.heifviewer.update.UpdateCenter
 import com.heifviewer.ui.viewer.ViewerActivity
 import java.io.File
 
@@ -1939,6 +1940,7 @@ class GalleryActivity : Activity() {
         // 放在 open() 之后：open() 会清掉换肤期间的"先别动"锁，
         // 这时再来对齐选中态才是最终生效的那一次
         panel.setState(thumbMode, sortField, Theme.appearance, tabAlign)
+        refreshUpdateHint()
     }
 
     private fun closePanel() {
@@ -1963,13 +1965,31 @@ class GalleryActivity : Activity() {
         }, if (wasOpen) 190L else 0L)
     }
 
-    /** 打开作者小红书主页：用户可直接关注 / 私信反馈 Bug */
+    /** 打开作者小红书账号首页：优先直接拉起小红书 App，未安装时回退系统浏览器 */
     private fun openXhsProfile() {
-        runCatching {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DonateSheet.XHS_URL)))
-        }.onFailure {
-            Toast.makeText(this, "无法打开小红书链接", Toast.LENGTH_SHORT).show()
+        val uri = Uri.parse(DonateSheet.XHS_URL)
+        val inApp = Intent(Intent.ACTION_VIEW, uri).setPackage("com.xingin.xhs")
+        val opened = runCatching { startActivity(inApp); true }.getOrElse {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)); true }.getOrDefault(false)
         }
+        if (!opened) {
+            Toast.makeText(this, "无法打开小红书", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** 设置面板入口静默检查一次更新：有新版就在「检查更新」右侧换版本号并亮红点 */
+    private fun refreshUpdateHint() {
+        val installed = UpdateCenter.installedVersion(this)
+        panel.setUpdateState(installed.versionName, false)
+        Thread {
+            runCatching { UpdateCenter.fetchManifest(this) }.onSuccess { m ->
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && m.versionCode > installed.versionCode) {
+                        panel.setUpdateState(m.versionName, true)
+                    }
+                }
+            }
+        }.apply { isDaemon = true }.start()
     }
 
     // ------------------------------------------------------------------ 检查更新

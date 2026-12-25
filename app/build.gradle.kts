@@ -18,16 +18,17 @@ android {
         // 环境里只有 SDK 37（Android 17 预览）平台，填 37 会让国产 ROM 直接拒装。
         targetSdk = 34
         // 发版脚本 / 本地升级联调可从命令行覆盖版本号，例如 -PappVersionCode=590 -PappVersionName=1.5.303
-        versionCode = (project.findProperty("appVersionCode") as? String)?.toInt() ?: 589
-        versionName = (project.findProperty("appVersionName") as? String) ?: "1.5.302"
+        versionCode = (project.findProperty("appVersionCode") as? String)?.toInt() ?: 590
+        versionName = (project.findProperty("appVersionName") as? String) ?: "1.5.303"
 
         // 自动更新源：GitHub Releases 最新 release 里的 update.json + 百度网盘备用分享链接。
         // 发版时可从命令行覆盖，不改代码：
         //   ./gradlew assembleRelease -PupdateManifestUrl=https://github.com/<owner>/<repo>/releases/latest/download/update.json \
         //       -PupdateFallbackUrl=https://pan.baidu.com/s/xxxx?pwd=abcd
         val updateManifestUrl = (project.findProperty("updateManifestUrl") as? String)
-            ?: "https://github.com/CHANGE_ME/HEIF-PRO/releases/latest/download/update.json"
-        val updateFallbackUrl = (project.findProperty("updateFallbackUrl") as? String) ?: ""
+            ?: "https://github.com/lyl1468/HEIF-PRO/releases/latest/download/update.json"
+        val updateFallbackUrl = (project.findProperty("updateFallbackUrl") as? String)
+            ?: "https://pan.baidu.com/s/5sjZL9SMw8Drg3YNvYyuKSQ"
         fun q(v: String) = v.replace("\\", "\\\\").replace("\"", "\\\"")
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"${q(updateManifestUrl)}\"")
         buildConfigField("String", "UPDATE_FALLBACK_URL", "\"${q(updateFallbackUrl)}\"")

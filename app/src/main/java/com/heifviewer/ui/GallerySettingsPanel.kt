@@ -3,6 +3,9 @@ package com.heifviewer.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.graphics.drawable.Drawable
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -18,6 +21,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.OvershootInterpolator
+import com.heifviewer.R
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -44,8 +48,9 @@ class GallerySettingsPanel @JvmOverloads constructor(
 
     companion object {
         private const val ROW_H = 44f
-        private const val FOOTER_H = 28f
-        private const val PAD_H = 16f
+        private const val ENTRY_H = 50f
+        private const val GROUP_GAP = 12f
+        private const val PAD_H = 14f
         private const val PAD_V = 9f
         private const val DIV = 0.7f
         /** 轨道相对整行上下各收这么多：胶囊不贴行与行之间的分割线 */
@@ -94,9 +99,11 @@ class GallerySettingsPanel @JvmOverloads constructor(
     private val segs = Array(rowDefs.size) { RectF() }
     /** 各行整行矩形（分割线按它算，不跟胶囊绑在一起） */
     private val rowsRect = Array(rowDefs.size) { RectF() }
-    /** 倒数第二行「赞赏作者」：整行可点，右侧带说明和箭头 */
+    /** 入口分组：赞赏作者 + 检查更新 */
+    private val groupRect = RectF()
+    /** 分组第一行「赞赏作者」：整行可点 */
     private val donateRect = RectF()
-    /** 最底下一行「检查更新」：整行可点，右侧带说明和箭头 */
+    /** 分组第二行「检查更新」：整行可点，右侧带版本号 / 红点和箭头 */
     private val updateRect = RectF()
     private val segPos = FloatArray(rowDefs.size)
     /** 每一档正在滑向的目标；用来判断"是不是同一趟滑动"，避免被外部同步打断 */
@@ -180,15 +187,30 @@ class GallerySettingsPanel @JvmOverloads constructor(
     /** 按下时命中的分段行（-1 = 没按在控件上），只用来给整颗横条胶囊按压反馈 */
     private var pressIdx = -1
 
-    /** 设置面板底部的当前版本号 */
-    private val versionLabel: String = runCatching {
-        val info = context.packageManager.getPackageInfo(context.packageName, 0)
-        "版本 " + info.versionName.orEmpty()
+    /** 检查更新那一行右侧的版本号；有新版时换成最新版本号并亮红点 */
+    private var updateHint: String = runCatching {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
     }.getOrDefault("")
-    private val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = dp(11.5f)
-        isSubpixelText = true
-        textAlign = Paint.Align.CENTER
+    private var updateHasNew = false
+    private val groupPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val groupRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 0.6f * density
+    }
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        strokeWidth = 0.7f * density
+    }
+    private val heartIcon: Drawable? = context.getDrawable(R.drawable.ic_heart_fill_sf)
+    private val updateIcon: Drawable? = context.getDrawable(R.drawable.ic_reload_sf)
+
+    fun setUpdateState(versionName: String?, hasNew: Boolean) {
+        val hint = versionName?.trim().orEmpty()
+        if (hint.isEmpty()) return
+        if (hint == updateHint && hasNew == updateHasNew) return
+        updateHint = hint
+        updateHasNew = hasNew
+        invalidate()
     }
 
     /**
@@ -455,9 +477,11 @@ class GallerySettingsPanel @JvmOverloads constructor(
     /** 卡片顶边：由 Activity 给（顶栏底边再往下 6dp），状态栏高度变化也不会压到状态栏底下 */
     private var topOffset = dp(64f)
 
-    private fun measureCardWidth(): Float = context.dialogWidth(resources.displayMetrics.widthPixels).toFloat()
+    private fun measureCardWidth(): Float =
+        context.dialogWidth(resources.displayMetrics.widthPixels, wide = true).toFloat()
     private fun measureCardHeight(): Float =
-        dp(PAD_V * 2f) + dp(ROW_H) * (rowDefs.size + 2) + dp(DIV) * (rowDefs.size + 1) + dp(FOOTER_H)
+        dp(PAD_V * 2f) + dp(ROW_H) * rowDefs.size + dp(DIV) * (rowDefs.size - 1) +
+            dp(GROUP_GAP) + dp(ENTRY_H) * 2 + dp(DIV)
 
     fun setTopOffset(px: Float) {
         if (abs(px - topOffset) < 0.5f) return
@@ -496,10 +520,11 @@ class GallerySettingsPanel @JvmOverloads constructor(
             rowsRect[i].set(segL, t, segR, t + dp(ROW_H))
             segs[i].set(segL, t + dp(TRACK_V), segR, t + dp(ROW_H) - dp(TRACK_V))
         }
-        val dt = card.top + dp(PAD_V) + (dp(ROW_H) + dp(DIV)) * rowDefs.size
-        donateRect.set(card.left + dp(PAD_H), dt, card.right - dp(PAD_H), dt + dp(ROW_H))
-        val ut = dt + dp(ROW_H) + dp(DIV)
-        updateRect.set(card.left + dp(PAD_H), ut, card.right - dp(PAD_H), ut + dp(ROW_H))
+        val dt = card.top + dp(PAD_V) + (dp(ROW_H) + dp(DIV)) * rowDefs.size + dp(GROUP_GAP)
+        groupRect.set(card.left + dp(PAD_H), dt, card.right - dp(PAD_H), dt + dp(ENTRY_H) * 2 + dp(DIV))
+        donateRect.set(groupRect.left, dt, groupRect.right, dt + dp(ENTRY_H))
+        val ut = dt + dp(ENTRY_H) + dp(DIV)
+        updateRect.set(groupRect.left, ut, groupRect.right, ut + dp(ENTRY_H))
         tintShader = Material.tintShader(card.top, card.bottom)
         frostShaderFor = null
         applyPosition()
@@ -591,73 +616,95 @@ class GallerySettingsPanel @JvmOverloads constructor(
             if (pressedRow) c.restore()
         }
 
-        // 赞赏作者：整行是入口，右侧一句说明 + 箭头；按压时整行一起按分段档轻放大
-        run {
-            val pressed = pressIdx == DONATE_PRESS
-            if (pressed) {
-                c.save()
-                c.scale(pressK, pressK, donateRect.centerX(), donateRect.centerY())
-            }
-            val cy = donateRect.centerY()
-            val ty = cy - (fm.ascent + fm.descent) / 2f
-            labelPaint.color = scaledColor(Theme.palette.label, contentA)
-            c.drawText("赞赏作者", donateRect.left, ty, labelPaint)
+        // 入口分组：赞赏作者 + 检查更新（毛玻璃分组底 + 发丝边）
+        groupPaint.color = scaledColor(Theme.palette.rowFill, contentA)
+        c.drawRoundRect(groupRect, dp(16f), dp(16f), groupPaint)
+        groupRimPaint.color = scaledColor(Theme.palette.hairline, contentA)
+        c.drawRoundRect(groupRect, dp(16f), dp(16f), groupRimPaint)
 
-            val right = "请作者喝杯咖啡"
-            textPaint.color = scaledColor(Theme.palette.segMuted, contentA)
-            val tw = textPaint.measureText(right)
-            val arrowW = dp(6f)
-            val gap = dp(7f)
-            val arrowRight = donateRect.right
-            c.drawText(right, arrowRight - arrowW - gap - tw, ty, textPaint)
-            chevronPaint.color = scaledColor(Theme.palette.segMuted, contentA)
-            val ax = arrowRight - arrowW
-            chevronPath.reset()
-            chevronPath.moveTo(ax, cy - dp(5f))
-            chevronPath.lineTo(ax + dp(4.6f), cy)
-            chevronPath.lineTo(ax, cy + dp(5f))
-            c.drawPath(chevronPath, chevronPaint)
-            if (pressed) c.restore()
+        drawEntryRow(
+            c, donateRect, "赞赏作者", heartIcon, 0xFFFF375F.toInt(),
+            0x26FF375F, "", false,
+            pressIdx == DONATE_PRESS, contentA, fm
+        )
+        drawEntryRow(
+            c, updateRect, "检查更新", updateIcon, Theme.palette.accent,
+            (Theme.palette.accent and 0x00FFFFFF) or 0x26000000,
+            updateHint, updateHasNew,
+            pressIdx == UPDATE_PRESS, contentA, fm
+        )
+
+        // 两行之间的发丝分隔线
+        dividerPaint.color = scaledColor(Theme.palette.divider, contentA)
+        val divY = donateRect.bottom
+        c.drawLine(groupRect.left, divY, groupRect.right, divY, dividerPaint)
+    }
+
+    private fun drawEntryRow(
+        c: Canvas,
+        row: RectF,
+        title: String,
+        icon: Drawable?,
+        iconTint: Int,
+        iconBg: Int,
+        hint: String,
+        showDot: Boolean,
+        pressed: Boolean,
+        contentA: Int,
+        fm: Paint.FontMetrics,
+    ) {
+        val cy = row.centerY()
+        val ty = cy - (fm.ascent + fm.descent) / 2f
+        if (pressed) {
+            c.save()
+            c.scale(pressK, pressK, row.centerX(), row.centerY())
         }
 
-        // 检查更新：与「赞赏作者」同一套整行入口；右侧给一句动作提示 + 箭头
-        run {
-            val pressed = pressIdx == UPDATE_PRESS
-            if (pressed) {
-                c.save()
-                c.scale(pressK, pressK, updateRect.centerX(), updateRect.centerY())
-            }
-            val cy = updateRect.centerY()
-            val ty = cy - (fm.ascent + fm.descent) / 2f
-            labelPaint.color = scaledColor(Theme.palette.label, contentA)
-            c.drawText("检查更新", updateRect.left, ty, labelPaint)
-
-            val right = "检查新版本"
-            textPaint.color = scaledColor(Theme.palette.segMuted, contentA)
-            val tw = textPaint.measureText(right)
-            val arrowW = dp(6f)
-            val gap = dp(7f)
-            val arrowRight = updateRect.right
-            c.drawText(right, arrowRight - arrowW - gap - tw, ty, textPaint)
-            chevronPaint.color = scaledColor(Theme.palette.segMuted, contentA)
-            val ax = arrowRight - arrowW
-            chevronPath.reset()
-            chevronPath.moveTo(ax, cy - dp(5f))
-            chevronPath.lineTo(ax + dp(4.6f), cy)
-            chevronPath.lineTo(ax, cy + dp(5f))
-            c.drawPath(chevronPath, chevronPaint)
-            if (pressed) c.restore()
+        // 30dp 圆角图标底
+        val icoSize = dp(30f)
+        val iconRect = RectF(row.left + dp(12f), cy - icoSize / 2f, row.left + dp(12f) + icoSize, cy + icoSize / 2f)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        bgPaint.color = scaledColor(iconBg, contentA)
+        c.drawRoundRect(iconRect, dp(9f), dp(9f), bgPaint)
+        if (icon != null) {
+            val g = dp(17f)
+            val cx = iconRect.centerX()
+            icon.setBounds((cx - g / 2f).toInt(), (cy - g / 2f).toInt(), (cx + g / 2f).toInt(), (cy + g / 2f).toInt())
+            icon.colorFilter = PorterDuffColorFilter(scaledColor(iconTint, contentA), PorterDuff.Mode.SRC_IN)
+            icon.draw(c)
+            icon.colorFilter = null
         }
 
-        // 底部：当前版本号（面板内唯一常驻的信息行，不参与触摸）
-        if (versionLabel.isNotEmpty()) {
-            footerPaint.color = Color.argb(
-                (Color.alpha(Theme.palette.label) * 0.52f).toInt().coerceIn(0, 255),
-                Color.red(Theme.palette.label), Color.green(Theme.palette.label), Color.blue(Theme.palette.label)
-            )
-            val fy = card.bottom - dp(PAD_V) - dp(FOOTER_H) / 2f - (fm.ascent + fm.descent) / 2f
-            c.drawText(versionLabel, card.centerX(), fy, footerPaint)
+        labelPaint.color = scaledColor(Theme.palette.textBright, contentA)
+        c.drawText(title, row.left + dp(52f), ty, labelPaint)
+
+        val arrowW = dp(6f)
+        val arrowRight = row.right - dp(12f)
+        val arrowGap = dp(6f)
+        textPaint.color = scaledColor(Theme.palette.segMuted, contentA)
+        val hintW = if (hint.isNotEmpty()) textPaint.measureText(hint) else 0f
+        val hintRight = arrowRight - arrowW - arrowGap
+        var hintLeft = hintRight
+        if (hint.isNotEmpty()) {
+            hintLeft = hintRight - hintW
+            c.drawText(hint, hintLeft, ty, textPaint)
         }
+        if (showDot) {
+            val r = dp(3.5f)
+            val cx = hintLeft - dp(6f) - r
+            dotPaint.color = scaledColor(if (Theme.isDark) 0xFFFF453A.toInt() else 0xFFFF3B30.toInt(), contentA)
+            c.drawCircle(cx, cy, r, dotPaint)
+        }
+
+        chevronPaint.color = scaledColor(Theme.palette.segMuted, contentA)
+        val ax = arrowRight - arrowW
+        chevronPath.reset()
+        chevronPath.moveTo(ax, cy - dp(5f))
+        chevronPath.lineTo(ax + dp(4.6f), cy)
+        chevronPath.lineTo(ax, cy + dp(5f))
+        c.drawPath(chevronPath, chevronPaint)
+
+        if (pressed) c.restore()
     }
 
     /** 基础 ARGB 色按面板入场透明度 a(0..255) 缩 alpha，RGB 不变 */
