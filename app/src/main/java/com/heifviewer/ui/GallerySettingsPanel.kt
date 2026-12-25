@@ -23,6 +23,7 @@ import android.view.ViewGroup
 import android.view.animation.OvershootInterpolator
 import com.heifviewer.R
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
@@ -39,7 +40,7 @@ import kotlin.math.roundToInt
  * - **整屏遮罩 = 压暗**：背景退一档，内容依然可辨识，玻璃感只留给卡片本身；
  * - 卡面 = 背板快照（按卡片位置取源矩形）+ 染色 + 顶部薄亮 + 下沿内阴影；
  * - 双层柔影：远层环境影 + 近层关键影；0.6dp 发丝描边；行与行之间只留空白，不画分隔线；
- * - 每行左标签 + 右侧分段控件。布局 / 排序 / 方向 / 底栏两档（或三档），「外观」三档（系统 / 浅色 / 深色）。
+ * - 每行左标签 + 右侧分段控件。布局 / 时间 / 排序 / 底栏两档（或三档），「外观」三档（系统 / 浅色 / 深色）。
  * 文件夹弹窗（[FolderDialog]）复用同一套材质与遮罩，两套浮层不各画各的。
  */
 class GallerySettingsPanel @JvmOverloads constructor(
@@ -70,8 +71,8 @@ class GallerySettingsPanel @JvmOverloads constructor(
 
     private val rowDefs = listOf(
         RowDef("布局", listOf("正方形", "原始比例")),
-        RowDef("排序", listOf("拍摄时间", "添加时间")),
-        RowDef("方向", listOf("下方最新", "上方最新")),
+        RowDef("时间", listOf("拍摄时间", "添加时间")),
+        RowDef("排序", listOf("下方最新", "上方最新")),
         RowDef("外观", listOf("系统", "浅色", "深色")),
         RowDef("底栏", listOf("靠左", "居中", "靠右")),
     )
@@ -674,9 +675,17 @@ class GallerySettingsPanel @JvmOverloads constructor(
         bgPaint.color = scaledColor(iconBg, contentA)
         c.drawRoundRect(iconRect, dp(9f), dp(9f), bgPaint)
         if (icon != null) {
-            val g = dp(17f)
-            val cx = iconRect.centerX()
-            icon.setBounds((cx - g / 2f).toInt(), (cy - g / 2f).toInt(), (cx + g / 2f).toInt(), (cy + g / 2f).toInt())
+            // SF 符号本身不是正方形（heart.fill 26×24.13、更新箭头 24×20.15）：
+            // 按原始宽高比等比缩放到 17dp 框内居中，不能直接塞进正方形 bounds 拉变形
+            val maxSide = dp(17f)
+            val iw = icon.intrinsicWidth.coerceAtLeast(1)
+            val ih = icon.intrinsicHeight.coerceAtLeast(1)
+            val scale = maxSide / max(iw, ih)
+            val w = (iw * scale).roundToInt().coerceAtLeast(1)
+            val h = (ih * scale).roundToInt().coerceAtLeast(1)
+            val cx = iconRect.centerX().roundToInt()
+            val cyi = cy.roundToInt()
+            icon.setBounds(cx - w / 2, cyi - h / 2, cx - w / 2 + w, cyi - h / 2 + h)
             icon.colorFilter = PorterDuffColorFilter(scaledColor(iconTint, contentA), PorterDuff.Mode.SRC_IN)
             icon.draw(c)
             icon.colorFilter = null
