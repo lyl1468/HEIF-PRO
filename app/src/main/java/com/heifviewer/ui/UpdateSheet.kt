@@ -1,7 +1,8 @@
 package com.heifviewer.ui
 
 import android.content.Context
-import android.content.res.ColorStateList
+import android.animation.ValueAnimator
+import android.view.animation.LinearInterpolator
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -9,7 +10,13 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
@@ -19,7 +26,6 @@ import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.TextView
 import com.heifviewer.R
 import com.heifviewer.update.UpdateCancelledException
@@ -32,10 +38,13 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * 「检查更新」浮层：检查中 / 发现新版本 / 下载中 / 已是最新 / 需要安装权限 / 失败。
+ * 「检查更新」浮层（2026-12 苹果式改版）：检查中 / 发现新版本 / 下载中 / 已是最新 /
+ * 需要安装权限 / 连接失败 / 下载失败。
  *
- * 和 [DonateSheet] 共用一套 iOS 卡片外壳：应用图标置顶 + 右上角圆形关闭 + 毛玻璃卡。
- * 网络请求和 APK 下载在工作线程；下载完成后权限检查与拉起系统安装器交给 Activity。
+ * 和 [DonateSheet] 共用一套外壳：24dp 应用图标 + 左对齐小号身份行 + 右上角圆形关闭 + 毛玻璃卡。
+ * 所有状态左对齐；下载中隐藏左上身份行（只保留圆环包住的应用图标），且不显示关闭按钮。
+ * 底部始终保留「百度云备用下载」入口行：发丝分割线 + 24dp 官方百度网盘图标 + 右箭头，
+ * 按压衬底为 999px 大圆角胶囊。
  */
 class UpdateSheet @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null
@@ -45,8 +54,12 @@ class UpdateSheet @JvmOverloads constructor(
 
     private companion object {
         const val CARD_PAD_H = 20f
-        const val BLUE = 0xFF0A84FF.toInt()
-        const val AMBER = 0xFFFF9F0A.toInt()
+        const val GREEN_DARK = 0xFF30D158.toInt()
+        const val GREEN_LIGHT = 0xFF34C759.toInt()
+        const val AMBER_DARK = 0xFFFF9F0A.toInt()
+        const val AMBER_LIGHT = 0xFFFF9500.toInt()
+        const val BLUE_DARK = 0xFF0A84FF.toInt()
+        const val BLUE_LIGHT = 0xFF007AFF.toInt()
     }
 
     /** 打开外部链接（百度网盘备用入口） */
@@ -58,44 +71,55 @@ class UpdateSheet @JvmOverloads constructor(
 
     private val density = resources.displayMetrics.density
     private fun dp(v: Float) = v * density
+    private val sansBase = Typeface.create("sans-serif", Typeface.NORMAL)
+    private fun sans(weight: Int) = Typeface.create(sansBase, weight, false)
 
     private val scrim = View(context)
     private val card = GlassCard(context)
-    private val closeBtn = TextView(context)
-    private val topbar = LinearLayout(context)
-    private val appIcon = ImageView(context)
-    private val brandCol = LinearLayout(context)
-    private val appName = TextView(context)
-    private val sourceLabel = TextView(context)
+    private val content = FrameLayout(context)
+    private val column = LinearLayout(context)
+    private val closeBtn = ImageView(context)
+
+    private val identityRow = LinearLayout(context)
+    private val identityIcon = ImageView(context)
+    private val identityTitle = TextView(context)
 
     private val checkingBlock = LinearLayout(context)
-    private val spinner = ProgressBar(context)
+    private val spinner = SpinnerView(context)
+    private val checkingText = TextView(context)
 
     private val availableBlock = LinearLayout(context)
-    private val eyebrow = TextView(context)
+    private val kicker = TextView(context)
     private val bigVer = TextView(context)
-    private val metaPill = TextView(context)
-    private val changelogBox = LinearLayout(context)
-    private val changelogTitle = TextView(context)
-    private val notesText = TextView(context)
+    private val meta = TextView(context)
+    private val changelogSection = LinearLayout(context)
+    private val changelogLine = View(context)
+    private val changelogLabel = TextView(context)
+    private val notesColumn = LinearLayout(context)
 
     private val dlBlock = LinearLayout(context)
     private val ring = RingView(context)
     private val dlIcon = ImageView(context)
     private val dlTitle = TextView(context)
     private val dlMeta = TextView(context)
+    private val cancelLink = TextView(context)
 
     private val stateBlock = LinearLayout(context)
+    private val stateHead = LinearLayout(context)
     private val stateBadge = FrameLayout(context)
     private val badgeIcon = ImageView(context)
-    private val seal = SealView(context)
     private val stateTitle = TextView(context)
     private val stateSub = TextView(context)
 
     private val actions = LinearLayout(context)
     private val primaryBtn = DialogButton(context)
-    private val backupBtn = DialogButton(context)
-    private val cancelBtn = DialogButton(context)
+
+    private val footerWrap = LinearLayout(context)
+    private val footerLine = View(context)
+    private val fallbackRow = LinearLayout(context)
+    private val fallbackIcon = ImageView(context)
+    private val fallbackTitle = TextView(context)
+    private val fallbackChevron = ImageView(context)
 
     private var mode = Mode.CHECKING
     private var manifest: UpdateManifest? = null
@@ -127,18 +151,25 @@ class UpdateSheet @JvmOverloads constructor(
         card.elevation = dp(24f)
         addView(card, LayoutParams(context.dialogWidth(wide = true), LayoutParams.WRAP_CONTENT, Gravity.CENTER))
 
-        val content = FrameLayout(context)
-        val column = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(CARD_PAD_H).roundToInt(), dp(20f).roundToInt(), dp(CARD_PAD_H).roundToInt(), dp(20f).roundToInt())
-        }
+        // 内容层：右上角关闭浮在正文之上
+        content.clipChildren = false
+        content.clipToPadding = false
+        column.orientation = LinearLayout.VERTICAL
+        column.gravity = Gravity.START
+        column.clipChildren = false
+        column.clipToPadding = false
+        column.setPadding(
+            dp(CARD_PAD_H).roundToInt(), dp(22f).roundToInt(),
+            dp(CARD_PAD_H).roundToInt(), dp(16f).roundToInt()
+        )
         content.addView(column, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         card.addView(content, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        // 右上角圆形关闭
-        closeBtn.gravity = Gravity.CENTER
-        closeBtn.includeFontPadding = false
-        closeBtn.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_close_x, 0, 0, 0)
+        // 右上角关闭：SF xmark
+        closeBtn.setImageResource(R.drawable.ic_sf_xmark)
+        closeBtn.scaleType = ImageView.ScaleType.FIT_CENTER
+        val closePad = dp(9.5f).roundToInt()
+        closeBtn.setPadding(closePad, closePad, closePad, closePad)
         closeBtn.contentDescription = "关闭"
         closeBtn.isClickable = true
         Press.attach(closeBtn, ButtonKind.SMALL)
@@ -152,230 +183,283 @@ class UpdateSheet @JvmOverloads constructor(
                 }
         )
 
-        // 顶栏：应用图标 + 应用名
-        topbar.orientation = LinearLayout.HORIZONTAL
-        topbar.gravity = Gravity.CENTER_VERTICAL
-        appIcon.setImageResource(R.drawable.ic_app_profile)
-        appIcon.scaleType = ImageView.ScaleType.CENTER_CROP
-        appIcon.clipToOutline = true
-        appIcon.outlineProvider = roundedOutline(dp(11f))
-        topbar.addView(appIcon, LinearLayout.LayoutParams(dp(40f).roundToInt(), dp(40f).roundToInt()))
-        brandCol.orientation = LinearLayout.VERTICAL
-        brandCol.gravity = Gravity.CENTER_VERTICAL
-        appName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        appName.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        appName.includeFontPadding = false
-        appName.text = "HEIF PRO"
-        brandCol.addView(appName, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-        // 来源说明常驻顶栏：明确更新来自 GitHub Releases
-        sourceLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-        sourceLabel.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-        sourceLabel.includeFontPadding = false
-        sourceLabel.text = "更新源 · GitHub Releases"
-        brandCol.addView(
-            sourceLabel,
+        // 顶部身份行：24dp 应用图标 + 小号「检查更新」，左对齐
+        identityRow.orientation = LinearLayout.HORIZONTAL
+        identityRow.gravity = Gravity.CENTER_VERTICAL
+        identityIcon.setImageResource(R.drawable.ic_app_profile)
+        identityIcon.scaleType = ImageView.ScaleType.CENTER_CROP
+        identityIcon.clipToOutline = true
+        identityIcon.outlineProvider = roundedOutline(dp(6.5f))
+        identityIcon.contentDescription = "HEIF PRO"
+        identityRow.addView(identityIcon, LinearLayout.LayoutParams(dp(24f).roundToInt(), dp(24f).roundToInt()))
+        identityTitle.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = sans(650)
+            includeFontPadding = false
+            letterSpacing = 0.02f
+            text = "检查更新"
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        identityRow.addView(
+            identityTitle,
             LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(3f).roundToInt() }
+                .apply { leftMargin = dp(8f).roundToInt() }
         )
-        topbar.addView(
-            brandCol,
-            LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
-                .apply { leftMargin = dp(10f).roundToInt() }
-        )
-        column.addView(
-            topbar,
-            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-                .apply { rightMargin = dp(40f).roundToInt() }
-        )
+        column.addView(identityRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(30f).roundToInt()))
 
-        // 检查中：简单转圈，不撑高
+        // 检查中：细圆环转圈 + 居中提示
         checkingBlock.orientation = LinearLayout.VERTICAL
         checkingBlock.gravity = Gravity.CENTER_HORIZONTAL
-        spinner.indeterminateTintList = ColorStateList.valueOf(BLUE)
-        checkingBlock.addView(spinner, LinearLayout.LayoutParams(dp(28f).roundToInt(), dp(28f).roundToInt()))
-        val checkingText = TextView(context).apply {
-            textSize = 12.5f
-            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-            gravity = Gravity.CENTER
+        checkingBlock.setPadding(0, dp(26f).roundToInt(), 0, dp(8f).roundToInt())
+        checkingBlock.addView(spinner, LinearLayout.LayoutParams(dp(26f).roundToInt(), dp(26f).roundToInt()))
+        checkingText.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = sans(450)
             includeFontPadding = false
-            setTextColor(Theme.palette.textSecondary)
-            text = "正在从 GitHub 检查更新…"
+            gravity = Gravity.CENTER
+            setLineSpacing(dp(2f), 1f)
         }
         checkingBlock.addView(
             checkingText,
             LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(10f).roundToInt() }
+                .apply { topMargin = dp(14f).roundToInt() }
         )
-        column.addView(
-            checkingBlock,
-            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(18f).roundToInt() }
-        )
+        column.addView(checkingBlock, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        // 发现新版本：眉题、版本号、大小胶囊
+        // 发现新版本：左对齐版本信息 + 分割线更新内容
         availableBlock.orientation = LinearLayout.VERTICAL
-        availableBlock.gravity = Gravity.CENTER_HORIZONTAL
-        eyebrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-        eyebrow.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        eyebrow.includeFontPadding = false
-        eyebrow.letterSpacing = 0.1f
-        eyebrow.gravity = Gravity.CENTER
-        eyebrow.text = "GitHub 发现新版本"
-        availableBlock.addView(eyebrow, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-        bigVer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 31f)
-        bigVer.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        bigVer.includeFontPadding = false
-        bigVer.letterSpacing = -0.02f
-        bigVer.gravity = Gravity.CENTER
+        availableBlock.gravity = Gravity.START
+        kicker.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = sans(600)
+            includeFontPadding = false
+            letterSpacing = 0.05f
+            text = "发现新版本"
+        }
+        availableBlock.addView(kicker, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        bigVer.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 32f)
+            typeface = sans(650)
+            includeFontPadding = false
+            letterSpacing = -0.03f
+            fontFeatureSettings = "tnum"
+        }
         availableBlock.addView(
             bigVer,
             LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(7f).roundToInt() }
+                .apply { topMargin = dp(5f).roundToInt() }
         )
-        metaPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-        metaPill.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        metaPill.includeFontPadding = false
-        metaPill.gravity = Gravity.CENTER
-        metaPill.setPadding(dp(11f).roundToInt(), dp(6f).roundToInt(), dp(11f).roundToInt(), dp(6f).roundToInt())
-        metaPill.fontFeatureSettings = "tnum"
+        meta.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = sans(450)
+            includeFontPadding = false
+            setLineSpacing(dp(2f), 1f)
+        }
         availableBlock.addView(
-            metaPill,
+            meta,
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(8f).roundToInt() }
+        )
+
+        changelogSection.orientation = LinearLayout.VERTICAL
+        changelogLine.setBackgroundColor(Theme.palette.hairline)
+        changelogSection.addView(
+            changelogLine,
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, max(1, dp(0.5f).roundToInt()))
+        )
+        changelogLabel.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = sans(650)
+            includeFontPadding = false
+            letterSpacing = 0.09f
+            text = "更新内容"
+        }
+        changelogSection.addView(
+            changelogLabel,
             LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(10f).roundToInt() }
+                .apply { topMargin = dp(16f).roundToInt() }
+        )
+        notesColumn.orientation = LinearLayout.VERTICAL
+        changelogSection.addView(
+            notesColumn,
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(9f).roundToInt() }
+        )
+        availableBlock.addView(
+            changelogSection,
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(20f).roundToInt() }
         )
         column.addView(
             availableBlock,
             LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(16f).roundToInt() }
+                .apply { topMargin = dp(18f).roundToInt() }
         )
 
-        // 更新内容分组
-        changelogBox.orientation = LinearLayout.VERTICAL
-        changelogBox.setPadding(dp(14f).roundToInt(), dp(12f).roundToInt(), dp(14f).roundToInt(), dp(12f).roundToInt())
-        changelogTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-        changelogTitle.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        changelogTitle.includeFontPadding = false
-        changelogTitle.letterSpacing = 0.1f
-        changelogTitle.text = "更新内容"
-        changelogBox.addView(changelogTitle, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-        notesText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-        notesText.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-        notesText.includeFontPadding = false
-        notesText.setLineSpacing(dp(3f), 1f)
-        notesText.gravity = Gravity.START
-        changelogBox.addView(
-            notesText,
-            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(8f).roundToInt() }
-        )
-        column.addView(
-            changelogBox,
-            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(16f).roundToInt() }
-        )
-
-        // 下载中：环形进度包住应用图标
+        // 下载中：圆环进度包住应用图标（不再重复左上角图标）
         dlBlock.orientation = LinearLayout.VERTICAL
         dlBlock.gravity = Gravity.CENTER_HORIZONTAL
+        dlBlock.setPadding(0, dp(14f).roundToInt(), 0, 0)
         val ringWrap = FrameLayout(context)
         ringWrap.addView(ring, FrameLayout.LayoutParams(dp(92f).roundToInt(), dp(92f).roundToInt(), Gravity.CENTER))
         dlIcon.setImageResource(R.drawable.ic_app_profile)
         dlIcon.scaleType = ImageView.ScaleType.CENTER_CROP
         dlIcon.clipToOutline = true
         dlIcon.outlineProvider = roundedOutline(dp(15f))
-        ringWrap.addView(dlIcon, FrameLayout.LayoutParams(dp(58f).roundToInt(), dp(58f).roundToInt(), Gravity.CENTER))
+        ringWrap.addView(dlIcon, FrameLayout.LayoutParams(dp(56f).roundToInt(), dp(56f).roundToInt(), Gravity.CENTER))
         dlBlock.addView(ringWrap, LinearLayout.LayoutParams(dp(92f).roundToInt(), dp(92f).roundToInt()))
-        dlTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
-        dlTitle.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        dlTitle.includeFontPadding = false
-        dlTitle.gravity = Gravity.CENTER
+        dlTitle.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            typeface = sans(650)
+            includeFontPadding = false
+            gravity = Gravity.CENTER
+            letterSpacing = -0.01f
+        }
         dlBlock.addView(
             dlTitle,
             LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(15f).roundToInt() }
+                .apply { topMargin = dp(16f).roundToInt() }
         )
-        dlMeta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        dlMeta.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-        dlMeta.includeFontPadding = false
-        dlMeta.gravity = Gravity.CENTER
-        dlMeta.fontFeatureSettings = "tnum"
+        dlMeta.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = sans(450)
+            includeFontPadding = false
+            gravity = Gravity.CENTER
+            fontFeatureSettings = "tnum"
+        }
         dlBlock.addView(
             dlMeta,
             LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
                 .apply { topMargin = dp(7f).roundToInt() }
         )
-        column.addView(
-            dlBlock,
-            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(24f).roundToInt() }
-        )
-
-        // 状态页：对勾 / 权限 / 警告
-        stateBlock.orientation = LinearLayout.VERTICAL
-        stateBlock.gravity = Gravity.CENTER_HORIZONTAL
-        seal.visibility = GONE
-        stateBlock.addView(seal, LinearLayout.LayoutParams(dp(66f).roundToInt(), dp(66f).roundToInt()))
-        stateBadge.visibility = GONE
-        stateBadge.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(19f)
-            setColor(0x1F0A84FF)
-            setStroke(max(1, (0.6f * density).roundToInt()), 0x14000000)
+        cancelLink.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = sans(650)
+            includeFontPadding = false
+            gravity = Gravity.CENTER
+            isSingleLine = true
+            text = "取消下载"
+            contentDescription = "取消下载"
+            setPadding(dp(14f).roundToInt(), 0, dp(14f).roundToInt(), 0)
+            isClickable = true
+            isFocusable = true
+            Press.attach(this, ButtonKind.CHIP)
+            setOnClickListener { cancelDownload() }
         }
-        badgeIcon.scaleType = ImageView.ScaleType.FIT_CENTER
-        stateBadge.addView(badgeIcon, FrameLayout.LayoutParams(dp(34f).roundToInt(), dp(34f).roundToInt(), Gravity.CENTER))
-        stateBlock.addView(stateBadge, LinearLayout.LayoutParams(dp(64f).roundToInt(), dp(64f).roundToInt()))
-        stateTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
-        stateTitle.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        stateTitle.includeFontPadding = false
-        stateTitle.gravity = Gravity.CENTER
-        stateBlock.addView(
-            stateTitle,
-            LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+        dlBlock.addView(
+            cancelLink,
+            LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(36f).roundToInt())
                 .apply { topMargin = dp(16f).roundToInt() }
         )
-        stateSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-        stateSub.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-        stateSub.includeFontPadding = false
-        stateSub.gravity = Gravity.CENTER
-        stateSub.setLineSpacing(dp(2f), 1f)
+        column.addView(dlBlock, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        // 状态页：小状态圆点 + 左对齐标题 + 说明
+        stateBlock.orientation = LinearLayout.VERTICAL
+        stateBlock.gravity = Gravity.START
+        stateHead.orientation = LinearLayout.HORIZONTAL
+        stateHead.gravity = Gravity.CENTER_VERTICAL
+        stateBadge.addView(badgeIcon, FrameLayout.LayoutParams(dp(12f).roundToInt(), dp(12f).roundToInt(), Gravity.CENTER))
+        badgeIcon.scaleType = ImageView.ScaleType.FIT_CENTER
+        stateHead.addView(stateBadge, LinearLayout.LayoutParams(dp(22f).roundToInt(), dp(22f).roundToInt()))
+        stateTitle.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f)
+            typeface = sans(650)
+            includeFontPadding = false
+            letterSpacing = -0.02f
+        }
+        stateHead.addView(
+            stateTitle,
+            LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+                .apply { leftMargin = dp(9f).roundToInt() }
+        )
+        stateBlock.addView(stateHead, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        stateSub.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = sans(450)
+            includeFontPadding = false
+            setLineSpacing(dp(2f), 1f)
+        }
         stateBlock.addView(
             stateSub,
-            LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(7f).roundToInt() }
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(8f).roundToInt() }
         )
         column.addView(
             stateBlock,
             LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(24f).roundToInt() }
+                .apply { topMargin = dp(18f).roundToInt() }
         )
 
-        // 动作区：主按钮 + 常驻「百度云备用下载」+ 轻量取消
+        // 主动作：唯一蓝胶囊
         actions.orientation = LinearLayout.VERTICAL
-        actions.gravity = Gravity.CENTER_HORIZONTAL
+        actions.gravity = Gravity.START
         primaryBtn.variant = DialogButton.Variant.PRIMARY
         primaryBtn.text = "立即更新"
         actions.addView(primaryBtn, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        // 百度云备用通道在所有状态下都保留
-        backupBtn.variant = DialogButton.Variant.GLASS
-        backupBtn.text = "百度云备用下载"
-        backupBtn.setOnClickListener { openFallback() }
-        actions.addView(
-            backupBtn,
-            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(8f).roundToInt() }
-        )
-        cancelBtn.variant = DialogButton.Variant.TEXT
-        cancelBtn.setPadding(dp(14f).roundToInt(), 0, dp(14f).roundToInt(), 0)
-        actions.addView(
-            cancelBtn,
-            LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(2f).roundToInt() }
-        )
         column.addView(
             actions,
             LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(16f).roundToInt() }
+                .apply { topMargin = dp(22f).roundToInt() }
+        )
+
+        // 底部常驻入口：发丝分割线 + 百度网盘官方图标 + 右箭头（大圆角胶囊衬底）
+        footerWrap.orientation = LinearLayout.VERTICAL
+        footerLine.setBackgroundColor(Theme.palette.hairline)
+        footerWrap.addView(
+            footerLine,
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, max(1, dp(0.5f).roundToInt()))
+                .apply {
+                    leftMargin = dp(2f).roundToInt()
+                    rightMargin = dp(2f).roundToInt()
+                }
+        )
+        fallbackRow.orientation = LinearLayout.HORIZONTAL
+        fallbackRow.gravity = Gravity.CENTER_VERTICAL
+        fallbackRow.setPadding(dp(8f).roundToInt(), 0, dp(8f).roundToInt(), 0)
+        fallbackRow.isClickable = true
+        fallbackRow.isFocusable = true
+        fallbackRow.clipChildren = false
+        fallbackRow.clipToPadding = false
+        fallbackRow.contentDescription = "百度云备用下载"
+        Press.attach(fallbackRow, ButtonKind.LIST_ROW)
+        fallbackRow.setOnClickListener { openFallback() }
+
+        fallbackIcon.setImageResource(R.drawable.ic_baidu_pan)
+        fallbackIcon.scaleType = ImageView.ScaleType.CENTER_CROP
+        fallbackIcon.clipToOutline = true
+        fallbackIcon.outlineProvider = roundedOutline(dp(7f))
+        fallbackRow.addView(fallbackIcon, LinearLayout.LayoutParams(dp(24f).roundToInt(), dp(24f).roundToInt()))
+
+        fallbackTitle.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = sans(550)
+            includeFontPadding = false
+            gravity = Gravity.CENTER_VERTICAL
+            text = "百度云备用下载"
+            isSingleLine = true
+        }
+        fallbackRow.addView(
+            fallbackTitle,
+            LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
+                .apply { leftMargin = dp(9f).roundToInt() }
+        )
+
+        fallbackChevron.setImageResource(R.drawable.ic_chevron_right)
+        fallbackChevron.scaleType = ImageView.ScaleType.FIT_CENTER
+        fallbackRow.addView(
+            fallbackChevron,
+            LinearLayout.LayoutParams(dp(10f).roundToInt(), dp(16f).roundToInt())
+                .apply { leftMargin = dp(6f).roundToInt() }
+        )
+        footerWrap.addView(
+            fallbackRow,
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(44f).roundToInt())
+                .apply { topMargin = dp(6f).roundToInt() }
+        )
+        column.addView(
+            footerWrap,
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(18f).roundToInt() }
         )
 
         paintSkin()
@@ -389,54 +473,119 @@ class UpdateSheet @JvmOverloads constructor(
 
     fun isOpen(): Boolean = visibility == VISIBLE
 
+    private fun pillRowBackground(p: ThemePalette, radiusDp: Float): StateListDrawable {
+        val pill = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(radiusDp)
+            setColor(p.rowFill)
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), pill)
+            addState(intArrayOf(android.R.attr.state_hovered), pill)
+            addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
+        }
+    }
+
+    private fun orange(p: ThemePalette) = if (p.isDark) AMBER_DARK else AMBER_LIGHT
+    private fun green(p: ThemePalette) = if (p.isDark) GREEN_DARK else GREEN_LIGHT
+
+    private fun colored(text: CharSequence, color: Int, bold: Boolean = false, boldColor: Int = color): CharSequence {
+        val sb = SpannableStringBuilder(text)
+        if (bold) {
+            sb.setSpan(StyleSpan(Typeface.BOLD), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(ForegroundColorSpan(boldColor), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        } else {
+            sb.setSpan(ForegroundColorSpan(color), 0, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return sb
+    }
+
+    private fun spanParts(parts: List<Pair<String, Boolean>>, normalColor: Int, boldColor: Int): CharSequence {
+        val sb = SpannableStringBuilder()
+        for ((text, bold) in parts) {
+            val start = sb.length
+            sb.append(text)
+            val end = sb.length
+            if (end > start) {
+                if (bold) {
+                    sb.setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    sb.setSpan(ForegroundColorSpan(boldColor), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                } else {
+                    sb.setSpan(ForegroundColorSpan(normalColor), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
+        }
+        return sb
+    }
+
+    private fun checkingPhrase(p: ThemePalette): CharSequence =
+        spanParts(listOf("正在从 " to false, "GitHub" to true, " 检查更新…" to false), p.textSecondary, p.textBright)
+
     fun paintSkin() {
         val p = Theme.palette
         closeBtn.background = Chip.glass(context, 16f)
-        closeBtn.setTextColor(p.textSecondary)
-        closeBtn.compoundDrawables.forEach { d ->
-            d?.colorFilter = PorterDuffColorFilter(p.textSecondary, PorterDuff.Mode.SRC_IN)
-        }
-        appName.setTextColor(p.textBright)
-        sourceLabel.setTextColor(p.textSecondary)
-        eyebrow.setTextColor(p.accent)
+        closeBtn.colorFilter = PorterDuffColorFilter(p.textSecondary, PorterDuff.Mode.SRC_IN)
+        identityTitle.setTextColor(p.textBright)
+
+        spinner.accentColor = p.accent
+        spinner.invalidate()
+        checkingText.text = checkingPhrase(p)
+
+        kicker.setTextColor(p.textFaint)
         bigVer.setTextColor(p.textBright)
-        metaPill.setTextColor(p.textSecondary)
-        metaPill.background = Chip.glass(context, 999f)
-        changelogTitle.setTextColor(p.textFaint)
-        notesText.setTextColor(p.textSecondary)
-        changelogBox.background = Chip.glass(context, 16f)
+        meta.setTextColor(p.textSecondary)
+        changelogLine.setBackgroundColor(p.hairline)
+        changelogLabel.setTextColor(p.textFaint)
+        paintNotesColors(p)
+
         dlTitle.setTextColor(p.textBright)
         dlMeta.setTextColor(p.textSecondary)
+        cancelLink.setTextColor(p.accent)
+        cancelLink.background = pillRowBackground(p, 18f)
+
         stateTitle.setTextColor(p.textBright)
         stateSub.setTextColor(p.textSecondary)
-        spinner.indeterminateTintList = ColorStateList.valueOf(p.accent)
-        ring.trackColor = p.cell
+        primaryBtn.applySkin()
+
+        ring.trackColor = p.trackFill
         ring.fillColor = p.accent
         ring.invalidate()
-        seal.accent = p.accent
-        seal.invalidate()
-        backupBtn.textTint = null
-        backupBtn.applySkin()
-        cancelBtn.textTint = p.textSecondary
-        cancelBtn.applySkin()
-        primaryBtn.applySkin()
+
+        footerLine.setBackgroundColor(p.hairline)
+        fallbackRow.background = pillRowBackground(p, 22f)
+        fallbackTitle.setTextColor(p.textBright)
+        fallbackChevron.colorFilter = PorterDuffColorFilter(p.textBright, PorterDuff.Mode.SRC_IN)
+        fallbackChevron.alpha = 0.62f
+
         scrim.setBackgroundColor(Color.argb(p.scrim, 0, 0, 0))
         card.applyGlassSkin(26f)
         paintStateBadge()
     }
 
+    private fun paintNotesColors(p: ThemePalette) {
+        for (i in 0 until notesColumn.childCount) {
+            val row = notesColumn.getChildAt(i) as? LinearLayout ?: continue
+            val dot = row.getChildAt(0)
+            val text = row.getChildAt(1) as? TextView
+            if (dot?.background is GradientDrawable) {
+                (dot.background as GradientDrawable).setColor(p.textFaint)
+            }
+            text?.setTextColor(p.textSecondary)
+        }
+    }
+
     private fun paintStateBadge() {
         val p = Theme.palette
-        val amber = mode == Mode.ERROR
-        val tint = if (amber) AMBER else p.accent
-        val alphaFill = if (amber) 0x1FFFA80A else (tint and 0x00FFFFFF) or 0x22000000
-        stateBadge.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(19f)
-            setColor(alphaFill)
-            setStroke(max(1, (0.6f * density).roundToInt()), p.hairline)
+        val color = when (mode) {
+            Mode.UP_TO_DATE -> green(p)
+            Mode.NEED_PERMISSION -> p.accent
+            else -> orange(p)
         }
-        badgeIcon.colorFilter = PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_IN)
+        stateBadge.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(color)
+        }
+        badgeIcon.colorFilter = PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -664,35 +813,82 @@ class UpdateSheet @JvmOverloads constructor(
         onOpenUrl?.invoke(url)
     }
 
+    private fun buildNotes(notes: String) {
+        notesColumn.removeAllViews()
+        val p = Theme.palette
+        val lines = notes.lines()
+            .map { it.trim().trimStart('•', '·', '-', ' ').trim() }
+            .filter { it.isNotEmpty() }
+        lines.forEachIndexed { index, line ->
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.TOP
+            }
+            val dot = View(context).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(p.textFaint)
+                }
+            }
+            row.addView(
+                dot,
+                LinearLayout.LayoutParams(dp(4f).roundToInt(), dp(4f).roundToInt())
+                    .apply { topMargin = dp(7f).roundToInt() }
+            )
+            val tv = TextView(context).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                typeface = sans(450)
+                includeFontPadding = false
+                setLineSpacing(dp(2f), 1f)
+                setTextColor(p.textSecondary)
+                text = line
+            }
+            row.addView(
+                tv,
+                LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { leftMargin = dp(10f).roundToInt() }
+            )
+            notesColumn.addView(
+                row,
+                LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+                    .apply { if (index < lines.lastIndex) bottomMargin = dp(7f).roundToInt() }
+            )
+        }
+    }
+
     private fun render() {
+        val p = Theme.palette
         val m = manifest
         val showAvailable = mode == Mode.AVAILABLE
         val showDownloading = mode == Mode.DOWNLOADING || mode == Mode.INSTALL_READY
         val showState = mode == Mode.UP_TO_DATE || mode == Mode.NEED_PERMISSION || mode == Mode.ERROR
 
+        identityRow.visibility = if (showDownloading) GONE else VISIBLE
+        closeBtn.visibility = if (showDownloading) INVISIBLE else VISIBLE
         checkingBlock.visibility = if (mode == Mode.CHECKING) VISIBLE else GONE
         availableBlock.visibility = if (showAvailable) VISIBLE else GONE
+
         val notes = m?.notes?.trim().orEmpty()
-        changelogBox.visibility = if (showAvailable && notes.isNotEmpty()) VISIBLE else GONE
+        if (showAvailable && notes.isNotEmpty()) {
+            buildNotes(notes)
+            changelogSection.visibility = VISIBLE
+        } else {
+            changelogSection.visibility = GONE
+        }
+
         dlBlock.visibility = if (showDownloading) VISIBLE else GONE
         stateBlock.visibility = if (showState) VISIBLE else GONE
-        // 动作区常驻：任何状态下都保留百度云备用下载通道
-        actions.visibility = VISIBLE
-        backupBtn.visibility = VISIBLE
-        closeBtn.visibility = if (showDownloading) INVISIBLE else VISIBLE
 
         paintSkin()
 
         if (showAvailable) {
             bigVer.text = m?.versionName.orEmpty()
             val size = m?.sizeBytes ?: 0L
-            metaPill.text = if (size > 0) "↓  ${formatBytes(size)}" else "安装包"
-            if (notes.isNotEmpty()) {
-                notesText.text = notes.lines()
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .joinToString("\n") { "•  $it" }
-            }
+            val metaText = if (size > 0) " · ${formatBytes(size)}" else ""
+            meta.text = spanParts(
+                listOf("GitHub Releases" to true, metaText to false),
+                p.textSecondary, p.textBright
+            )
         }
 
         if (showDownloading) {
@@ -705,46 +901,41 @@ class UpdateSheet @JvmOverloads constructor(
         if (showState) {
             when (mode) {
                 Mode.UP_TO_DATE -> {
-                    seal.visibility = VISIBLE
-                    stateBadge.visibility = GONE
+                    badgeIcon.setImageResource(R.drawable.ic_sf_checkmark)
                     stateTitle.text = "已是最新版本"
-                    stateSub.text = "当前 ${currentVersionName.ifEmpty { "—" }} · 来自 GitHub"
+                    val ver = currentVersionName.ifEmpty { "—" }
+                    stateSub.text = spanParts(
+                        listOf("当前 " to false, ver to true, " · 来自 GitHub Releases" to false),
+                        p.textSecondary, p.textBright
+                    )
                 }
                 Mode.NEED_PERMISSION -> {
-                    seal.visibility = GONE
-                    stateBadge.visibility = VISIBLE
-                    badgeIcon.setImageResource(R.drawable.ic_update_install)
+                    badgeIcon.setImageResource(R.drawable.ic_sf_lock_open_fill)
                     stateTitle.text = "需要安装权限"
                     stateSub.text = "允许安装未知应用后自动继续"
                 }
                 else -> {
-                    seal.visibility = GONE
-                    stateBadge.visibility = VISIBLE
-                    badgeIcon.setImageResource(R.drawable.ic_update_warning)
+                    badgeIcon.setImageResource(R.drawable.ic_sf_exclamationmark)
                     stateTitle.text = if (errorHasManifest) "GitHub 下载失败" else "无法连接 GitHub"
-                    stateSub.text = if (errorHasManifest) "可改用下方百度网盘备用下载" else "请检查网络，或使用百度网盘备用下载"
+                    stateSub.text = if (errorHasManifest) {
+                        "下载中断，可改用百度云备用下载"
+                    } else {
+                        "请检查网络，或使用下方百度云备用下载"
+                    }
                 }
             }
         }
 
         var primaryText: String? = null
         var primaryClick: (() -> Unit)? = null
-        var cancelText: String? = null
-        var cancelClick: (() -> Unit)? = null
         when (mode) {
             Mode.AVAILABLE -> {
                 primaryText = "立即更新"
                 primaryClick = { startDownload() }
             }
-            Mode.DOWNLOADING, Mode.INSTALL_READY -> {
-                cancelText = "取消下载"
-                cancelClick = { cancelDownload() }
-            }
             Mode.NEED_PERMISSION -> {
                 primaryText = "前往设置"
                 primaryClick = { onRequestPermission?.invoke() }
-                cancelText = "取消"
-                cancelClick = { dismiss() }
             }
             Mode.ERROR -> {
                 primaryText = "重试"
@@ -756,25 +947,17 @@ class UpdateSheet @JvmOverloads constructor(
         }
 
         if (primaryText == null) {
-            primaryBtn.visibility = GONE
+            actions.visibility = GONE
         } else {
-            primaryBtn.visibility = VISIBLE
+            actions.visibility = VISIBLE
             primaryBtn.text = primaryText
             primaryBtn.setOnClickListener { primaryClick?.invoke() }
             primaryBtn.applySkin()
         }
-        // 百度云备用下载：始终显示，不随状态隐藏
-        backupBtn.visibility = VISIBLE
-        backupBtn.setOnClickListener { openFallback() }
-        backupBtn.applySkin()
-        if (cancelText == null) {
-            cancelBtn.visibility = GONE
-        } else {
-            cancelBtn.visibility = VISIBLE
-            cancelBtn.text = cancelText
-            cancelBtn.setOnClickListener { cancelClick?.invoke() }
-            cancelBtn.applySkin()
-        }
+        // 底部入口在所有状态常驻
+        footerWrap.visibility = VISIBLE
+        footerWrap.setOnClickListener(null)
+        fallbackRow.setOnClickListener { openFallback() }
         paintStateBadge()
     }
 
@@ -809,7 +992,54 @@ class UpdateSheet @JvmOverloads constructor(
         super.onDetachedFromWindow()
     }
 
-    /** 下载中环形进度：5dp 圆环 + 圆头进度弧 */
+    /** 检查中：2.6dp 细圆环 + 蓝色圆头弧，匀速旋转 */
+    private class SpinnerView(context: Context) : View(context) {
+        var accentColor: Int = 0xFF0A84FF.toInt()
+        private val density = resources.displayMetrics.density
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.6f * density
+            strokeCap = Paint.Cap.ROUND
+        }
+        private var angle = 0f
+        private val anim = ValueAnimator.ofFloat(0f, 360f).apply {
+            duration = 850L
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = LinearInterpolator()
+            addUpdateListener {
+                angle = it.animatedValue as Float
+                invalidate()
+            }
+        }
+
+        init {
+            addOnAttachStateChangeListener(object : OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    if (!anim.isStarted) anim.start()
+                }
+                override fun onViewDetachedFromWindow(v: View) {
+                    anim.cancel()
+                }
+            })
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val inset = paint.strokeWidth / 2f
+            val r = (minOf(w, h) - paint.strokeWidth) / 2f
+            val cx = w / 2f
+            val cy = h / 2f
+            paint.color = accentColor
+            paint.alpha = 66
+            canvas.drawCircle(cx, cy, r, paint)
+            paint.alpha = 255
+            canvas.drawArc(cx - r, cy - r, cx + r, cy + r, -90f + angle, 82f, false, paint)
+        }
+    }
+
+    /** 下载中环形进度：4.5dp 圆环 + 圆头进度弧 */
     private class RingView(context: Context) : View(context) {
         var fraction: Float = 0f
         var trackColor: Int = 0xFF2C2C2E.toInt()
@@ -817,7 +1047,7 @@ class UpdateSheet @JvmOverloads constructor(
         private val density = resources.displayMetrics.density
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 5f * density
+            strokeWidth = 4.5f * density
             strokeCap = Paint.Cap.ROUND
         }
         private val rect = RectF()
@@ -835,39 +1065,6 @@ class UpdateSheet @JvmOverloads constructor(
                 paint.color = fillColor
                 canvas.drawArc(rect, -90f, 360f * f, false, paint)
             }
-        }
-    }
-
-    /** 已是最新的蓝色对勾印章 */
-    private class SealView(context: Context) : View(context) {
-        var accent: Int = 0xFF0A84FF.toInt()
-        private val density = resources.displayMetrics.density
-        private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val check = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 3.6f * density
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-            color = Color.WHITE
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            val w = width.toFloat()
-            val h = height.toFloat()
-            if (w <= 0f || h <= 0f) return
-            val cx = w / 2f
-            val cy = h / 2f
-            val base = minOf(w, h) / 66f
-            fill.color = (accent and 0x00FFFFFF) or 0x22000000
-            canvas.drawCircle(cx, cy, 30f * base, fill)
-            fill.color = accent
-            canvas.drawCircle(cx, cy, 23f * base, fill)
-            val path = android.graphics.Path().apply {
-                moveTo(cx - 10.5f * base, cy + 0.8f * base)
-                lineTo(cx - 3.3f * base, cy + 8f * base)
-                lineTo(cx + 10.7f * base, cy - 7f * base)
-            }
-            canvas.drawPath(path, check)
         }
     }
 }

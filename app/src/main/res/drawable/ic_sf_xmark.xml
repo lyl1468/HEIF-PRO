@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- xmark：由 Apple SF Symbols 官方符号（weight Medium，Regular-S 档）导出的矢量轮廓转换而来，路径坐标仅做平移 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="126.39dp"
+    android:height="126.35dp"
+    android:viewportWidth="126.39"
+    android:viewportHeight="126.35">
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="nonZero"
+        android:pathData="M 109.21,3.62 L 3.67,109.25 C 0.1,112.74 0,119.04 3.72,122.69 C 7.45,126.33 13.7,126.28 17.16,122.74 L 122.78,17.19 C 126.33,13.57 126.39,7.34 122.73,3.68 C 118.99,0.1 112.92,0 109.21,3.62 Z M 122.78,109.23 L 17.16,3.61 C 13.68,0.13 7.38,0 3.72,3.66 C 0.06,7.4 0.12,13.62 3.67,17.18 L 109.21,122.72 C 112.84,126.35 119.07,126.33 122.73,122.67 C 126.31,118.93 126.33,112.78 122.78,109.23 Z" />
+</vector>

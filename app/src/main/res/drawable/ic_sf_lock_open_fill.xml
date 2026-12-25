@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- lock.open.fill：由 Apple SF Symbols 官方符号（weight Regular，Regular-S 档）导出的矢量轮廓转换而来，路径坐标仅做平移 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="156.35dp"
+    android:height="150.88dp"
+    android:viewportWidth="156.35"
+    android:viewportHeight="150.88">
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="nonZero"
+        android:pathData="M 17.77,150.88 L 87.01,150.88 C 98.83,150.88 104.79,144.82 104.79,132.03 L 104.79,80.57 C 104.79,67.87 98.83,61.82 87.01,61.82 L 17.77,61.82 C 5.96,61.82 0,67.87 0,80.57 L 0,132.03 C 0,144.82 5.96,150.88 17.77,150.88 Z M 78.03,68.65 L 91.8,68.65 L 91.8,41.31 C 91.8,22.36 104,13.09 117.19,13.09 C 130.27,13.09 142.58,22.36 142.58,41.31 L 142.58,58.4 C 142.58,63.67 145.61,66.21 149.51,66.21 C 153.32,66.21 156.35,63.96 156.35,58.4 L 156.35,43.26 C 156.35,13.38 136.72,0 117.19,0 C 97.56,0 78.03,13.38 78.03,43.26 Z" />
+</vector>
