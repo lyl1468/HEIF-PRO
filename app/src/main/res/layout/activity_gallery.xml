@@ -285,4 +285,11 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:visibility="gone" />
+
+    <!-- 设置菜单里「检查更新」打开的检查 / 下载 / 安装浮层 -->
+    <com.heifviewer.ui.UpdateSheet
+        android:id="@+id/update_sheet"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
 </FrameLayout>

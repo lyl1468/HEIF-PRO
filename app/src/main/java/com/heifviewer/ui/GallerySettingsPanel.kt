@@ -56,6 +56,8 @@ class GallerySettingsPanel @JvmOverloads constructor(
         private const val W = 268f
         /** pressIdx 的特殊值：按在「赞赏作者」这一行上（普通行是 0..3，-1 是没按在控件上） */
         private const val DONATE_PRESS = -2
+        /** pressIdx 的特殊值：按在「检查更新」这一行上 */
+        private const val UPDATE_PRESS = -3
     }
 
     /** 一行配置：左标签 + 右侧分段选项（两档或三档） */
@@ -76,6 +78,8 @@ class GallerySettingsPanel @JvmOverloads constructor(
     var onDismiss: (() -> Unit)? = null
     /** 点「赞赏作者」：由 Activity 收起面板并打开赞赏卡 */
     var onDonate: (() -> Unit)? = null
+    /** 点「检查更新」：由 Activity 收起面板并打开更新卡 */
+    var onCheckUpdate: (() -> Unit)? = null
 
     /** 抓背板时要一起排除的兄弟层（设置遮罩、文件夹弹窗等），避免把遮罩拍进玻璃里 */
     var extraBackdropExclude: ((MutableList<View>) -> Unit)? = null
@@ -90,8 +94,10 @@ class GallerySettingsPanel @JvmOverloads constructor(
     private val segs = Array(rowDefs.size) { RectF() }
     /** 各行整行矩形（分割线按它算，不跟胶囊绑在一起） */
     private val rowsRect = Array(rowDefs.size) { RectF() }
-    /** 最底下一行「赞赏作者」：整行可点，右侧带说明和箭头 */
+    /** 倒数第二行「赞赏作者」：整行可点，右侧带说明和箭头 */
     private val donateRect = RectF()
+    /** 最底下一行「检查更新」：整行可点，右侧带说明和箭头 */
+    private val updateRect = RectF()
     private val segPos = FloatArray(rowDefs.size)
     /** 每一档正在滑向的目标；用来判断"是不是同一趟滑动"，避免被外部同步打断 */
     private val segTarget = FloatArray(rowDefs.size)
@@ -451,7 +457,7 @@ class GallerySettingsPanel @JvmOverloads constructor(
 
     private fun measureCardWidth(): Float = context.dialogWidth(resources.displayMetrics.widthPixels).toFloat()
     private fun measureCardHeight(): Float =
-        dp(PAD_V * 2f) + dp(ROW_H) * (rowDefs.size + 1) + dp(DIV) * rowDefs.size + dp(FOOTER_H)
+        dp(PAD_V * 2f) + dp(ROW_H) * (rowDefs.size + 2) + dp(DIV) * (rowDefs.size + 1) + dp(FOOTER_H)
 
     fun setTopOffset(px: Float) {
         if (abs(px - topOffset) < 0.5f) return
@@ -492,6 +498,8 @@ class GallerySettingsPanel @JvmOverloads constructor(
         }
         val dt = card.top + dp(PAD_V) + (dp(ROW_H) + dp(DIV)) * rowDefs.size
         donateRect.set(card.left + dp(PAD_H), dt, card.right - dp(PAD_H), dt + dp(ROW_H))
+        val ut = dt + dp(ROW_H) + dp(DIV)
+        updateRect.set(card.left + dp(PAD_H), ut, card.right - dp(PAD_H), ut + dp(ROW_H))
         tintShader = Material.tintShader(card.top, card.bottom)
         frostShaderFor = null
         applyPosition()
@@ -601,6 +609,35 @@ class GallerySettingsPanel @JvmOverloads constructor(
             val arrowW = dp(6f)
             val gap = dp(7f)
             val arrowRight = donateRect.right
+            c.drawText(right, arrowRight - arrowW - gap - tw, ty, textPaint)
+            chevronPaint.color = scaledColor(Theme.palette.segMuted, contentA)
+            val ax = arrowRight - arrowW
+            chevronPath.reset()
+            chevronPath.moveTo(ax, cy - dp(5f))
+            chevronPath.lineTo(ax + dp(4.6f), cy)
+            chevronPath.lineTo(ax, cy + dp(5f))
+            c.drawPath(chevronPath, chevronPaint)
+            if (pressed) c.restore()
+        }
+
+        // 检查更新：与「赞赏作者」同一套整行入口；右侧给一句动作提示 + 箭头
+        run {
+            val pressed = pressIdx == UPDATE_PRESS
+            if (pressed) {
+                c.save()
+                c.scale(pressK, pressK, updateRect.centerX(), updateRect.centerY())
+            }
+            val cy = updateRect.centerY()
+            val ty = cy - (fm.ascent + fm.descent) / 2f
+            labelPaint.color = scaledColor(Theme.palette.label, contentA)
+            c.drawText("检查更新", updateRect.left, ty, labelPaint)
+
+            val right = "检查新版本"
+            textPaint.color = scaledColor(Theme.palette.segMuted, contentA)
+            val tw = textPaint.measureText(right)
+            val arrowW = dp(6f)
+            val gap = dp(7f)
+            val arrowRight = updateRect.right
             c.drawText(right, arrowRight - arrowW - gap - tw, ty, textPaint)
             chevronPaint.color = scaledColor(Theme.palette.segMuted, contentA)
             val ax = arrowRight - arrowW
@@ -781,6 +818,7 @@ class GallerySettingsPanel @JvmOverloads constructor(
                 pressIdx = when {
                     segIdx >= 0 -> segIdx
                     donateRect.contains(e.x, e.y) -> DONATE_PRESS
+                    updateRect.contains(e.x, e.y) -> UPDATE_PRESS
                     else -> -1
                 }
                 if (pressIdx != -1) pressDown()
@@ -792,6 +830,7 @@ class GallerySettingsPanel @JvmOverloads constructor(
                 val idx = when {
                     segIdx >= 0 -> segIdx
                     donateRect.contains(e.x, e.y) -> DONATE_PRESS
+                    updateRect.contains(e.x, e.y) -> UPDATE_PRESS
                     else -> -1
                 }
                 if (idx != pressIdx) {
@@ -804,6 +843,7 @@ class GallerySettingsPanel @JvmOverloads constructor(
             MotionEvent.ACTION_UP -> {
                 val hadPress = pressIdx != -1
                 val wasDonate = pressIdx == DONATE_PRESS
+                val wasUpdate = pressIdx == UPDATE_PRESS
                 pressIdx = -1
                 pressUp()
                 invalidate()
@@ -821,6 +861,9 @@ class GallerySettingsPanel @JvmOverloads constructor(
                     }
                     wasDonate && donateRect.contains(e.x, e.y) -> {
                         onDonate?.invoke()
+                    }
+                    wasUpdate && updateRect.contains(e.x, e.y) -> {
+                        onCheckUpdate?.invoke()
                     }
                     !hadPress -> {
                         // 按在卡面空白处松手 → 收起；按在控件上、只是没改变选择 → 保持打开

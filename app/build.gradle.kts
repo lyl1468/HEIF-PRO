@@ -6,6 +6,10 @@ android {
     namespace = "com.heifviewer"
     compileSdk = 37
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     defaultConfig {
         applicationId = "com.heifviewer"
         minSdk = 30
@@ -13,8 +17,23 @@ android {
         // 设备最老到 Android 11，targetSdk 必须落在正式版本上：
         // 环境里只有 SDK 37（Android 17 预览）平台，填 37 会让国产 ROM 直接拒装。
         targetSdk = 34
-        versionCode = 588
-        versionName = "1.5.301"
+        // 发版脚本 / 本地升级联调可从命令行覆盖版本号，例如 -PappVersionCode=590 -PappVersionName=1.5.303
+        versionCode = (project.findProperty("appVersionCode") as? String)?.toInt() ?: 589
+        versionName = (project.findProperty("appVersionName") as? String) ?: "1.5.302"
+
+        // 自动更新源：GitHub Releases 最新 release 里的 update.json + 百度网盘备用分享链接。
+        // 发版时可从命令行覆盖，不改代码：
+        //   ./gradlew assembleRelease -PupdateManifestUrl=https://github.com/<owner>/<repo>/releases/latest/download/update.json \
+        //       -PupdateFallbackUrl=https://pan.baidu.com/s/xxxx?pwd=abcd
+        val updateManifestUrl = (project.findProperty("updateManifestUrl") as? String)
+            ?: "https://github.com/CHANGE_ME/HEIF-PRO/releases/latest/download/update.json"
+        val updateFallbackUrl = (project.findProperty("updateFallbackUrl") as? String) ?: ""
+        fun q(v: String) = v.replace("\\", "\\\\").replace("\"", "\\\"")
+        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"${q(updateManifestUrl)}\"")
+        buildConfigField("String", "UPDATE_FALLBACK_URL", "\"${q(updateFallbackUrl)}\"")
+        // 正式源必须 HTTPS；只有本地联调填 http://192.168/10.x 时才放开明文
+        manifestPlaceholders["usesCleartextTraffic"] =
+            if (updateManifestUrl.startsWith("http://")) "true" else "false"
 
         // 原生部分是预编译好的 libheifviewer.so，放在 src/main/jniLibs/<abi>/ 下，
         // 不走 CMake / externalNativeBuild —— 改 Kotlin 时不需要 NDK。

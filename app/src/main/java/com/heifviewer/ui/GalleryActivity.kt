@@ -66,6 +66,11 @@ class GalleryActivity : Activity() {
     private lateinit var emptySpinner: ProgressBar
     private lateinit var panel: GallerySettingsPanel
     private lateinit var donateSheet: DonateSheet
+    private lateinit var updateSheet: UpdateSheet
+    /** 已下载并校验、等待用户授权后安装的更新包 */
+    private var pendingUpdateApk: File? = null
+    /** 从“安装未知应用”设置页返回后，自动继续拉起安装器 */
+    private var awaitingInstallPermission = false
     private lateinit var settingsBtn: GlassButton
     private lateinit var settingsScrim: View
     private lateinit var topbar: GlassBar
@@ -230,6 +235,11 @@ class GalleryActivity : Activity() {
         donateSheet = findViewById(R.id.donate_sheet)
         donateSheet.paintSkin()
         donateSheet.onOpenXhs = { openXhsProfile() }
+        updateSheet = findViewById(R.id.update_sheet)
+        updateSheet.paintSkin()
+        updateSheet.onOpenUrl = { openDownloadUrl(it) }
+        updateSheet.onReadyToInstall = { file -> onUpdateReady(file) }
+        updateSheet.onRequestPermission = { requestInstallPermission() }
         settingsScrim = findViewById(R.id.settings_scrim)
         settingsScrim.setOnClickListener { if (panel.isOpen()) closePanel() }
         panel.extraBackdropExclude = { list -> list.add(settingsScrim) }
@@ -587,6 +597,7 @@ class GalleryActivity : Activity() {
         }
         panel.onDismiss = { closePanel() }
         panel.onDonate = { openDonateSheet() }
+        panel.onCheckUpdate = { openUpdateSheet() }
 
         // 相册页也做 edge-to-edge。否则从查看器回来时系统栏重新出现，
         // 窗口内容区高度变化 -> 网格重新按比例分配滚动位置 -> 格子整体位移，
@@ -711,6 +722,15 @@ class GalleryActivity : Activity() {
         super.onResume()
         viewerOpening = false
         if (::grid.isInitialized) grid.removeCallbacks(viewerOpenUnlock)
+        // 从“安装未知应用”设置页回来：拿到权限就直接继续安装刚才下载好的更新包
+        if (awaitingInstallPermission) {
+            awaitingInstallPermission = false
+            val apk = pendingUpdateApk
+            if (apk != null && apk.isFile && canInstallUnknownApps()) {
+                if (::updateSheet.isInitialized) updateSheet.closeQuietly()
+                installUpdateApk(apk)
+            }
+        }
         // 跟随系统：系统深浅色变化（前台 onConfigurationChanged / 后台回来 onResume）就地换肤
         syncSystemTheme()
         if (awaitingAllFiles && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
@@ -1952,6 +1972,96 @@ class GalleryActivity : Activity() {
         }
     }
 
+    // ------------------------------------------------------------------ 检查更新
+
+    /** 检查更新：面板先收，再弹出更新卡（等面板 170ms 收起完，背板才干净） */
+    private fun openUpdateSheet() {
+        val wasOpen = panel.isOpen()
+        if (wasOpen) closePanel()
+        val root = findViewById<ViewGroup>(R.id.root)
+        root.postDelayed({
+            if (isFinishing || isDestroyed) return@postDelayed
+            if (!::updateSheet.isInitialized || updateSheet.isOpen()) return@postDelayed
+            updateSheet.open(root)
+        }, if (wasOpen) 190L else 0L)
+    }
+
+    /** 百度网盘备用入口：交给系统浏览器 / 网盘 App 打开，由用户手动下载 */
+    private fun openDownloadUrl(url: String) {
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }.onFailure {
+            Toast.makeText(this, "无法打开下载链接", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** APK 已下载并校验通过：有权限就直接调起系统安装器，没有就先去授权 */
+    private fun onUpdateReady(file: File) {
+        pendingUpdateApk = file
+        if (canInstallUnknownApps()) {
+            updateSheet.closeQuietly()
+            installUpdateApk(file)
+        } else {
+            updateSheet.showNeedPermission()
+        }
+    }
+
+    private fun canInstallUnknownApps(): Boolean =
+        runCatching { packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+
+    /** 跳到本应用的“安装未知应用”授权页；返回后 onResume 自动续上安装 */
+    private fun requestInstallPermission() {
+        if (pendingUpdateApk == null) return
+        val intent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:$packageName")
+        )
+        runCatching {
+            awaitingInstallPermission = true
+            startActivity(intent)
+        }.onFailure {
+            awaitingInstallPermission = false
+            // 个别 ROM 没有这个二级页：退回应用详情页，让用户手动找“安装未知应用”
+            val fallback = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName")
+            )
+            runCatching {
+                awaitingInstallPermission = true
+                startActivity(fallback)
+            }.onFailure {
+                awaitingInstallPermission = false
+                Toast.makeText(this, "无法打开安装权限设置", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    /** 走已有的只读 ContentProvider 把缓存目录里的 APK 交给系统安装器；安装仍需用户点确认 */
+    private fun installUpdateApk(file: File) {
+        if (!file.isFile) {
+            Toast.makeText(this, "安装包已不存在，请重新下载", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val uri = Uri.Builder()
+            .scheme("content")
+            .authority("com.heifviewer.share")
+            .path("f")
+            .appendQueryParameter("p", file.absolutePath)
+            .build()
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            clipData = android.content.ClipData.newUri(contentResolver, "HEIF PRO 更新包", uri)
+        }
+        runCatching {
+            startActivity(intent)
+            pendingUpdateApk = null
+            awaitingInstallPermission = false
+        }.onFailure {
+            Toast.makeText(this, "无法打开系统安装器", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     /** 底栏对齐：靠左 / 居中 / 靠右 三档都留着，认不出来的值默认居中 */
     private fun normalizeAlign(a: Int): Int = when (a) {
         ModeSwitchBar.START, ModeSwitchBar.END -> a
@@ -2809,6 +2919,7 @@ class GalleryActivity : Activity() {
         modeBar.refreshTheme()
         panel.refreshTheme()
         if (::donateSheet.isInitialized) donateSheet.paintSkin()
+        if (::updateSheet.isInitialized) updateSheet.paintSkin()
         if (::albumMenu.isInitialized) albumMenu.refreshTheme()
         if (::renameSheet.isInitialized) renameSheet.refreshTheme()
         if (::removeSheet.isInitialized) removeSheet.paintSkin()
@@ -2920,6 +3031,10 @@ class GalleryActivity : Activity() {
         if (::taskProgress.isInitialized && taskProgress.isActive()) return
         if (::donateSheet.isInitialized && donateSheet.isOpen()) {
             donateSheet.dismiss()
+            return
+        }
+        if (::updateSheet.isInitialized && updateSheet.isOpen()) {
+            updateSheet.dismiss()
             return
         }
         if (::shareMenu.isInitialized && shareMenu.isOpen()) {

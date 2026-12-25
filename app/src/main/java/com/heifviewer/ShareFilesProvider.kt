@@ -37,6 +37,7 @@ class ShareFilesProvider : ContentProvider() {
             "mov" -> "video/quicktime"
             "mkv" -> "video/x-matroska"
             "webm" -> "video/webm"
+            "apk" -> "application/vnd.android.package-archive"
             else -> "application/octet-stream"
         }
     }
