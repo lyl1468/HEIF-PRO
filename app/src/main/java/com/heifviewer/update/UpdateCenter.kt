@@ -2,6 +2,8 @@ package com.heifviewer.update
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import com.heifviewer.BuildConfig
 import org.json.JSONObject
@@ -42,6 +44,8 @@ class UpdateConfigException(message: String) : IOException(message)
 class UpdateHttpException(val code: Int) : IOException("HTTP $code")
 class UpdateCancelledException : IOException("cancelled")
 class UpdateVerifyException(message: String) : IOException(message)
+class UpdateOfflineException : IOException("当前无网络，请检查网络连接")
+class UpdateStorageException(message: String) : IOException(message)
 
 /**
  * 检查更新 / 下载 APK 的唯一入口。
@@ -59,8 +63,11 @@ object UpdateCenter {
     private const val BUFFER_SIZE = 64 * 1024
     private const val MAX_MANIFEST_BYTES = 128 * 1024
     private const val USER_AGENT = "HEIF-PRO-Updater/1.0 (Android)"
+    private const val STORAGE_MARGIN_BYTES = 1024L * 1024L
 
     data class InstalledVersion(val versionCode: Int, val versionName: String)
+
+    data class DownloadErrorInfo(val title: String, val message: String)
 
     fun manifestUrl(): String = BuildConfig.UPDATE_MANIFEST_URL.trim()
 
@@ -148,7 +155,17 @@ object UpdateCenter {
         onProgress: (Long, Long) -> Unit,
         cancelled: () -> Boolean,
     ): File {
+        if (!hasNetwork(context)) throw UpdateOfflineException()
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        if (!dir.exists() || !dir.isDirectory || !dir.canWrite()) {
+            throw UpdateStorageException("无法保存安装包，请检查存储空间")
+        }
+        val freeBytes = dir.usableSpace
+        if (freeBytes > 0 && manifest.sizeBytes > 0 &&
+            freeBytes < manifest.sizeBytes + STORAGE_MARGIN_BYTES
+        ) {
+            throw UpdateStorageException("存储空间不足，请清理后重试")
+        }
         cleanupOldApks(dir)
         val safeVersion = manifest.versionName.replace(Regex("[^0-9A-Za-z._-]"), "_")
         val target = File(dir, "HEIF-PRO-$safeVersion.apk")
@@ -167,16 +184,30 @@ object UpdateCenter {
             onProgress(0L, total)
             var done = 0L
             var lastPost = 0L
-            conn.inputStream.use { input ->
-                FileOutputStream(part).use { out ->
+            val out: FileOutputStream = try {
+                FileOutputStream(part)
+            } catch (e: IOException) {
+                throw UpdateStorageException("无法保存安装包，请检查存储空间")
+            }
+            try {
+                conn.inputStream.use { input ->
                     val buf = ByteArray(BUFFER_SIZE)
                     while (true) {
                         if (cancelled() || Thread.currentThread().isInterrupted) {
                             throw UpdateCancelledException()
                         }
-                        val n = input.read(buf)
+                        val n = try {
+                            input.read(buf)
+                        } catch (e: IOException) {
+                            if (!hasNetwork(context)) throw UpdateOfflineException()
+                            throw e
+                        }
                         if (n < 0) break
-                        out.write(buf, 0, n)
+                        try {
+                            out.write(buf, 0, n)
+                        } catch (e: IOException) {
+                            throw UpdateStorageException("无法保存安装包，请检查存储空间")
+                        }
                         done += n
                         val now = System.currentTimeMillis()
                         if (now - lastPost >= 60L) {
@@ -184,8 +215,15 @@ object UpdateCenter {
                             lastPost = now
                         }
                     }
-                    out.flush()
                 }
+                try {
+                    out.flush()
+                    out.close()
+                } catch (e: IOException) {
+                    throw UpdateStorageException("无法保存安装包，请检查存储空间")
+                }
+            } finally {
+                runCatching { out.close() }
             }
             if (cancelled() || Thread.currentThread().isInterrupted) throw UpdateCancelledException()
             onProgress(done, total)
@@ -193,14 +231,22 @@ object UpdateCenter {
             if (manifest.sizeBytes > 0 && part.length() != manifest.sizeBytes) {
                 throw UpdateVerifyException("安装包大小不一致，请重试")
             }
-            val digest = sha256(part)
+            val digest = try {
+                sha256(part)
+            } catch (e: IOException) {
+                throw UpdateStorageException("无法保存安装包，请检查存储空间")
+            }
             if (!digest.equals(manifest.sha256, ignoreCase = true)) {
                 throw UpdateVerifyException("安装包校验失败，请重试")
             }
             if (target.exists()) target.delete()
             if (!part.renameTo(target)) {
-                part.copyTo(target, overwrite = true)
-                part.delete()
+                try {
+                    part.copyTo(target, overwrite = true)
+                    part.delete()
+                } catch (e: IOException) {
+                    throw UpdateStorageException("无法保存安装包，请检查存储空间")
+                }
             }
             return target
         } catch (t: Throwable) {
@@ -218,6 +264,42 @@ object UpdateCenter {
 
     fun deleteDownloadedApk(file: File?) {
         runCatching { if (file != null && file.exists()) file.delete() }
+    }
+
+    /**
+     * 下载失败提示分两类：
+     * - 云盘备用下载能解决（网络 / HTTP / 校验失败）：统一提示「下载中断，请使用云盘下载」；
+     * - 云盘也解决不了（无网络 / 存储不足 / 保存失败 / 地址异常）：提示具体原因。
+     */
+    fun describeDownloadError(context: Context, t: Throwable): DownloadErrorInfo = when (t) {
+        is UpdateOfflineException -> DownloadErrorInfo("下载失败", "当前无网络，请检查网络连接")
+        is UpdateStorageException -> DownloadErrorInfo(
+            "下载失败",
+            t.message ?: "无法保存安装包，请检查存储空间"
+        )
+        is UpdateConfigException -> DownloadErrorInfo("下载失败", "更新地址异常，请稍后重试")
+        else -> if (!hasNetwork(context)) {
+            DownloadErrorInfo("下载失败", "当前无网络，请检查网络连接")
+        } else {
+            DownloadErrorInfo("GitHub 下载失败", "下载中断，请使用云盘下载")
+        }
+    }
+
+    fun hasNetwork(context: Context): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val network = cm.activeNetwork ?: return false
+                val caps = cm.getNetworkCapabilities(network) ?: return false
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            } else {
+                @Suppress("DEPRECATION")
+                cm.activeNetworkInfo?.isConnected == true
+            }
+        } catch (t: Throwable) {
+            true
+        }
     }
 
     fun describeError(t: Throwable, downloading: Boolean = false): String = when (t) {

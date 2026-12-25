@@ -125,6 +125,7 @@ class UpdateSheet @JvmOverloads constructor(
     private var manifest: UpdateManifest? = null
     private var currentCode = 0
     private var currentVersionName = ""
+    private var errorTitle = ""
     private var errorText = ""
     private var errorHasManifest = false
     private var downloadedBytes = 0L
@@ -197,7 +198,7 @@ class UpdateSheet @JvmOverloads constructor(
             typeface = sans(650)
             includeFontPadding = false
             letterSpacing = 0.02f
-            text = "检查更新"
+            text = "HEIF PRO"
             gravity = Gravity.CENTER_VERTICAL
         }
         identityRow.addView(
@@ -610,6 +611,7 @@ class UpdateSheet @JvmOverloads constructor(
         closing = false
         cancelWork()
         manifest = null
+        errorTitle = ""
         errorText = ""
         errorHasManifest = false
         downloadedBytes = 0L
@@ -618,6 +620,7 @@ class UpdateSheet @JvmOverloads constructor(
         val inst = UpdateCenter.installedVersion(context)
         currentCode = inst.versionCode
         currentVersionName = inst.versionName
+        identityTitle.text = "HEIF PRO ${currentVersionName.ifEmpty { "—" }}"
         paintSkin()
         card.attachBackdrop(backdropRoot, exclude = this)
         visibility = VISIBLE
@@ -705,6 +708,7 @@ class UpdateSheet @JvmOverloads constructor(
         cancelRequested = false
         val id = sessionId
         manifest = null
+        errorTitle = ""
         errorText = ""
         errorHasManifest = false
         mode = Mode.CHECKING
@@ -721,11 +725,13 @@ class UpdateSheet @JvmOverloads constructor(
                 if (e is UpdateCancelledException) return@Thread
                 postFor(id) {
                     if (e is UpdateHttpException && e.code == 404) {
+                        errorTitle = ""
                         errorText = ""
                         errorHasManifest = false
                         mode = Mode.UP_TO_DATE
                     } else {
-                        errorText = UpdateCenter.describeError(e, downloading = false)
+                        errorTitle = "无法连接 GitHub"
+                        errorText = "请检查网络"
                         errorHasManifest = false
                         mode = Mode.ERROR
                     }
@@ -780,7 +786,9 @@ class UpdateSheet @JvmOverloads constructor(
             } catch (e: Throwable) {
                 if (e is UpdateCancelledException) return@Thread
                 postFor(id) {
-                    errorText = UpdateCenter.describeError(e, downloading = true)
+                    val info = UpdateCenter.describeDownloadError(context, e)
+                    errorTitle = info.title
+                    errorText = info.message
                     errorHasManifest = true
                     mode = Mode.ERROR
                     render()
@@ -903,25 +911,19 @@ class UpdateSheet @JvmOverloads constructor(
                 Mode.UP_TO_DATE -> {
                     badgeIcon.setImageResource(R.drawable.ic_sf_checkmark)
                     stateTitle.text = "已是最新版本"
-                    val ver = currentVersionName.ifEmpty { "—" }
-                    stateSub.text = spanParts(
-                        listOf("当前 " to false, ver to true, " · 来自 GitHub Releases" to false),
-                        p.textSecondary, p.textBright
-                    )
+                    stateSub.text = "来自 GitHub Releases"
                 }
                 Mode.NEED_PERMISSION -> {
-                    badgeIcon.setImageResource(R.drawable.ic_sf_lock_open_fill)
+                    badgeIcon.setImageResource(R.drawable.ic_sf_checkmark_shield_fill)
                     stateTitle.text = "需要安装权限"
                     stateSub.text = "允许安装未知应用后自动继续"
                 }
                 else -> {
                     badgeIcon.setImageResource(R.drawable.ic_sf_exclamationmark)
-                    stateTitle.text = if (errorHasManifest) "GitHub 下载失败" else "无法连接 GitHub"
-                    stateSub.text = if (errorHasManifest) {
-                        "下载中断，可改用百度云备用下载"
-                    } else {
-                        "请检查网络，或使用下方百度云备用下载"
+                    stateTitle.text = errorTitle.ifEmpty {
+                        if (errorHasManifest) "GitHub 下载失败" else "无法连接 GitHub"
                     }
+                    stateSub.text = errorText
                 }
             }
         }
