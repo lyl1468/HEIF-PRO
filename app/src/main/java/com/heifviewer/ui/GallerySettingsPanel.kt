@@ -72,14 +72,14 @@ class GallerySettingsPanel @JvmOverloads constructor(
     private val rowDefs = listOf(
         RowDef("布局", listOf("正方形", "原始比例")),
         RowDef("时间", listOf("拍摄时间", "添加时间")),
-        RowDef("排序", listOf("最新在下方", "最旧在下方")),
+        RowDef("排序", listOf("下方最新", "下方最旧")),
         RowDef("外观", listOf("系统", "浅色", "深色")),
         RowDef("底栏", listOf("靠左", "居中", "靠右")),
     )
 
     var onThumbMode: ((ThumbMode) -> Unit)? = null
     var onSortField: ((SortField) -> Unit)? = null
-    /** 排序方向：false = 最新在下方（默认），true = 最旧在下方 */
+    /** 排序方向：false = 下方最新（默认），true = 下方最旧 */
     var onSortDir: ((Boolean) -> Unit)? = null
     var onAppearance: ((Appearance) -> Unit)? = null
     /** 底部切换胶囊的横向对齐：靠左 / 居中 / 靠右（[ModeSwitchBar] 的那三个常量） */
@@ -95,7 +95,7 @@ class GallerySettingsPanel @JvmOverloads constructor(
 
     private var thumb = ThumbMode.FILL
     private var field = SortField.TAKEN
-    /** 排序方向：默认最新在下方；true = 最旧在下方 */
+    /** 排序方向：默认下方最新；true = 下方最旧 */
     private var newestAtTop = false
     private var appearance = Appearance.SYSTEM
     /** 底栏对齐：靠左 / 居中 / 靠右（默认居中） */
