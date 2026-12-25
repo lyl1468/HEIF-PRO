@@ -50,7 +50,7 @@ class GalleryActivity : Activity() {
         const val KEY_CELL = "cell_px"
         const val KEY_THUMB = "thumb_mode"
         const val KEY_FIELD = "sort_field"
-        /** 排序方向：false = 下方最新（默认），true = 上方最新 */
+        /** 排序方向：false = 最新在下方（默认），true = 最旧在下方 */
         const val KEY_NEWEST_TOP = "sort_newest_top"
         const val KEY_APPEARANCE = "appearance"
         /** 底部切换栏对齐：靠左 / 居中 / 靠右，默认居中 */
@@ -207,7 +207,7 @@ class GalleryActivity : Activity() {
 
     private var thumbMode = ThumbMode.FILL
     private var sortField = SortField.TAKEN
-    /** 照片按时间排的摆放方向：默认 false = 下方最新，true = 上方最新 */
+    /** 照片按时间排的摆放方向：默认 false = 最新在下方，true = 最旧在下方 */
     private var newestAtTop = false
     private var tree: Uri? = null
     private var awaitingAllFiles = false

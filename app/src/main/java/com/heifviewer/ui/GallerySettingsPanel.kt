@@ -72,14 +72,14 @@ class GallerySettingsPanel @JvmOverloads constructor(
     private val rowDefs = listOf(
         RowDef("布局", listOf("正方形", "原始比例")),
         RowDef("时间", listOf("拍摄时间", "添加时间")),
-        RowDef("排序", listOf("下方最新", "上方最新")),
+        RowDef("排序", listOf("最新在下方", "最旧在下方")),
         RowDef("外观", listOf("系统", "浅色", "深色")),
         RowDef("底栏", listOf("靠左", "居中", "靠右")),
     )
 
     var onThumbMode: ((ThumbMode) -> Unit)? = null
     var onSortField: ((SortField) -> Unit)? = null
-    /** 排序方向：false = 下方最新（默认），true = 上方最新 */
+    /** 排序方向：false = 最新在下方（默认），true = 最旧在下方 */
     var onSortDir: ((Boolean) -> Unit)? = null
     var onAppearance: ((Appearance) -> Unit)? = null
     /** 底部切换胶囊的横向对齐：靠左 / 居中 / 靠右（[ModeSwitchBar] 的那三个常量） */
@@ -95,7 +95,7 @@ class GallerySettingsPanel @JvmOverloads constructor(
 
     private var thumb = ThumbMode.FILL
     private var field = SortField.TAKEN
-    /** 排序方向：默认下方最新；true = 上方最新 */
+    /** 排序方向：默认最新在下方；true = 最旧在下方 */
     private var newestAtTop = false
     private var appearance = Appearance.SYSTEM
     /** 底栏对齐：靠左 / 居中 / 靠右（默认居中） */
@@ -488,8 +488,10 @@ class GallerySettingsPanel @JvmOverloads constructor(
     private fun measureCardWidth(): Float =
         context.dialogWidth(resources.displayMetrics.widthPixels, wide = true).toFloat()
     private fun measureCardHeight(): Float =
-        dp(PAD_V * 2f) + dp(ROW_H) * rowDefs.size + dp(DIV) * (rowDefs.size - 1) +
-            dp(GROUP_GAP) + dp(ENTRY_H) * 2 + dp(DIV)
+        // 上：第一行胶囊轨道到卡片顶 = PAD_V + TRACK_V = PAD_H；左右 = PAD_H；下：入口分组到底 = PAD_H
+        // 四边留白等距，入口分组不能再贴着卡片底边
+        dp(PAD_V) + (dp(ROW_H) + dp(DIV)) * rowDefs.size +
+            dp(GROUP_GAP) + dp(ENTRY_H) * 2 + dp(DIV) + dp(PAD_H)
 
     fun setTopOffset(px: Float) {
         if (abs(px - topOffset) < 0.5f) return
