@@ -64,7 +64,9 @@ class UpdateSheet @JvmOverloads constructor(
     private val closeBtn = TextView(context)
     private val topbar = LinearLayout(context)
     private val appIcon = ImageView(context)
+    private val brandCol = LinearLayout(context)
     private val appName = TextView(context)
+    private val sourceLabel = TextView(context)
 
     private val checkingBlock = LinearLayout(context)
     private val spinner = ProgressBar(context)
@@ -92,7 +94,8 @@ class UpdateSheet @JvmOverloads constructor(
 
     private val actions = LinearLayout(context)
     private val primaryBtn = DialogButton(context)
-    private val fallbackBtn = DialogButton(context)
+    private val backupBtn = DialogButton(context)
+    private val cancelBtn = DialogButton(context)
 
     private var mode = Mode.CHECKING
     private var manifest: UpdateManifest? = null
@@ -157,12 +160,25 @@ class UpdateSheet @JvmOverloads constructor(
         appIcon.clipToOutline = true
         appIcon.outlineProvider = roundedOutline(dp(11f))
         topbar.addView(appIcon, LinearLayout.LayoutParams(dp(40f).roundToInt(), dp(40f).roundToInt()))
+        brandCol.orientation = LinearLayout.VERTICAL
+        brandCol.gravity = Gravity.CENTER_VERTICAL
         appName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
         appName.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         appName.includeFontPadding = false
         appName.text = "HEIF PRO"
+        brandCol.addView(appName, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        // 来源说明常驻顶栏：明确更新来自 GitHub Releases
+        sourceLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        sourceLabel.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        sourceLabel.includeFontPadding = false
+        sourceLabel.text = "更新源 · GitHub Releases"
+        brandCol.addView(
+            sourceLabel,
+            LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(3f).roundToInt() }
+        )
         topbar.addView(
-            appName,
+            brandCol,
             LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
                 .apply { leftMargin = dp(10f).roundToInt() }
         )
@@ -183,14 +199,18 @@ class UpdateSheet @JvmOverloads constructor(
             gravity = Gravity.CENTER
             includeFontPadding = false
             setTextColor(Theme.palette.textSecondary)
-            text = "正在连接更新服务…"
+            text = "正在从 GitHub 检查更新…"
         }
         checkingBlock.addView(
             checkingText,
             LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
                 .apply { topMargin = dp(10f).roundToInt() }
         )
-        column.addView(checkingBlock, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        column.addView(
+            checkingBlock,
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(18f).roundToInt() }
+        )
 
         // 发现新版本：眉题、版本号、大小胶囊
         availableBlock.orientation = LinearLayout.VERTICAL
@@ -200,7 +220,7 @@ class UpdateSheet @JvmOverloads constructor(
         eyebrow.includeFontPadding = false
         eyebrow.letterSpacing = 0.1f
         eyebrow.gravity = Gravity.CENTER
-        eyebrow.text = "发现新版本"
+        eyebrow.text = "GitHub 发现新版本"
         availableBlock.addView(eyebrow, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         bigVer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 31f)
         bigVer.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -330,17 +350,25 @@ class UpdateSheet @JvmOverloads constructor(
                 .apply { topMargin = dp(24f).roundToInt() }
         )
 
-        // 动作区：主按钮 + 文字按钮
+        // 动作区：主按钮 + 常驻「百度云备用下载」+ 轻量取消
         actions.orientation = LinearLayout.VERTICAL
         actions.gravity = Gravity.CENTER_HORIZONTAL
         primaryBtn.variant = DialogButton.Variant.PRIMARY
         primaryBtn.text = "立即更新"
         actions.addView(primaryBtn, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        fallbackBtn.variant = DialogButton.Variant.TEXT
-        fallbackBtn.text = "从百度网盘下载"
-        fallbackBtn.setPadding(dp(14f).roundToInt(), 0, dp(14f).roundToInt(), 0)
+        // 百度云备用通道在所有状态下都保留
+        backupBtn.variant = DialogButton.Variant.GLASS
+        backupBtn.text = "百度云备用下载"
+        backupBtn.setOnClickListener { openFallback() }
         actions.addView(
-            fallbackBtn,
+            backupBtn,
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(8f).roundToInt() }
+        )
+        cancelBtn.variant = DialogButton.Variant.TEXT
+        cancelBtn.setPadding(dp(14f).roundToInt(), 0, dp(14f).roundToInt(), 0)
+        actions.addView(
+            cancelBtn,
             LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
                 .apply { topMargin = dp(2f).roundToInt() }
         )
@@ -369,6 +397,7 @@ class UpdateSheet @JvmOverloads constructor(
             d?.colorFilter = PorterDuffColorFilter(p.textSecondary, PorterDuff.Mode.SRC_IN)
         }
         appName.setTextColor(p.textBright)
+        sourceLabel.setTextColor(p.textSecondary)
         eyebrow.setTextColor(p.accent)
         bigVer.setTextColor(p.textBright)
         metaPill.setTextColor(p.textSecondary)
@@ -386,8 +415,10 @@ class UpdateSheet @JvmOverloads constructor(
         ring.invalidate()
         seal.accent = p.accent
         seal.invalidate()
-        fallbackBtn.textTint = p.accent
-        fallbackBtn.applySkin()
+        backupBtn.textTint = null
+        backupBtn.applySkin()
+        cancelBtn.textTint = p.textSecondary
+        cancelBtn.applySkin()
         primaryBtn.applySkin()
         scrim.setBackgroundColor(Color.argb(p.scrim, 0, 0, 0))
         card.applyGlassSkin(26f)
@@ -645,7 +676,9 @@ class UpdateSheet @JvmOverloads constructor(
         changelogBox.visibility = if (showAvailable && notes.isNotEmpty()) VISIBLE else GONE
         dlBlock.visibility = if (showDownloading) VISIBLE else GONE
         stateBlock.visibility = if (showState) VISIBLE else GONE
-        actions.visibility = if (mode == Mode.CHECKING || mode == Mode.UP_TO_DATE) GONE else VISIBLE
+        // 动作区常驻：任何状态下都保留百度云备用下载通道
+        actions.visibility = VISIBLE
+        backupBtn.visibility = VISIBLE
         closeBtn.visibility = if (showDownloading) INVISIBLE else VISIBLE
 
         paintSkin()
@@ -663,7 +696,7 @@ class UpdateSheet @JvmOverloads constructor(
         }
 
         if (showDownloading) {
-            dlTitle.text = "正在下载 ${m?.versionName.orEmpty()}"
+            dlTitle.text = "正在从 GitHub 下载 ${m?.versionName.orEmpty()}".trim()
             ring.fraction = if (mode == Mode.INSTALL_READY) 1f else fraction
             ring.invalidate()
             dlMeta.text = downloadMetaText()
@@ -675,7 +708,7 @@ class UpdateSheet @JvmOverloads constructor(
                     seal.visibility = VISIBLE
                     stateBadge.visibility = GONE
                     stateTitle.text = "已是最新版本"
-                    stateSub.text = "当前 ${currentVersionName.ifEmpty { "—" }}"
+                    stateSub.text = "当前 ${currentVersionName.ifEmpty { "—" }} · 来自 GitHub"
                 }
                 Mode.NEED_PERMISSION -> {
                     seal.visibility = GONE
@@ -688,43 +721,35 @@ class UpdateSheet @JvmOverloads constructor(
                     seal.visibility = GONE
                     stateBadge.visibility = VISIBLE
                     badgeIcon.setImageResource(R.drawable.ic_update_warning)
-                    stateTitle.text = if (errorHasManifest) "下载失败" else "检查更新失败"
-                    stateSub.text = if (errorHasManifest) "请检查网络后重试" else "无法连接更新服务"
+                    stateTitle.text = if (errorHasManifest) "GitHub 下载失败" else "无法连接 GitHub"
+                    stateSub.text = if (errorHasManifest) "可改用下方百度网盘备用下载" else "请检查网络，或使用百度网盘备用下载"
                 }
             }
         }
 
         var primaryText: String? = null
         var primaryClick: (() -> Unit)? = null
-        var fallbackText: String? = null
-        var fallbackClick: (() -> Unit)? = null
+        var cancelText: String? = null
+        var cancelClick: (() -> Unit)? = null
         when (mode) {
             Mode.AVAILABLE -> {
                 primaryText = "立即更新"
                 primaryClick = { startDownload() }
-                if (fallbackUrl().isNotEmpty()) {
-                    fallbackText = "从百度网盘下载"
-                    fallbackClick = { openFallback() }
-                }
             }
             Mode.DOWNLOADING, Mode.INSTALL_READY -> {
-                fallbackText = "取消下载"
-                fallbackClick = { cancelDownload() }
+                cancelText = "取消下载"
+                cancelClick = { cancelDownload() }
             }
             Mode.NEED_PERMISSION -> {
                 primaryText = "前往设置"
                 primaryClick = { onRequestPermission?.invoke() }
-                fallbackText = "取消"
-                fallbackClick = { dismiss() }
+                cancelText = "取消"
+                cancelClick = { dismiss() }
             }
             Mode.ERROR -> {
                 primaryText = "重试"
                 primaryClick = {
                     if (errorHasManifest && manifest != null) startDownload() else startCheck()
-                }
-                if (fallbackUrl().isNotEmpty()) {
-                    fallbackText = "从百度网盘下载"
-                    fallbackClick = { openFallback() }
                 }
             }
             else -> Unit
@@ -738,13 +763,17 @@ class UpdateSheet @JvmOverloads constructor(
             primaryBtn.setOnClickListener { primaryClick?.invoke() }
             primaryBtn.applySkin()
         }
-        if (fallbackText == null) {
-            fallbackBtn.visibility = GONE
+        // 百度云备用下载：始终显示，不随状态隐藏
+        backupBtn.visibility = VISIBLE
+        backupBtn.setOnClickListener { openFallback() }
+        backupBtn.applySkin()
+        if (cancelText == null) {
+            cancelBtn.visibility = GONE
         } else {
-            fallbackBtn.visibility = VISIBLE
-            fallbackBtn.text = fallbackText
-            fallbackBtn.setOnClickListener { fallbackClick?.invoke() }
-            fallbackBtn.applySkin()
+            cancelBtn.visibility = VISIBLE
+            cancelBtn.text = cancelText
+            cancelBtn.setOnClickListener { cancelClick?.invoke() }
+            cancelBtn.applySkin()
         }
         paintStateBadge()
     }

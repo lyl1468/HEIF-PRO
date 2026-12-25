@@ -17,9 +17,9 @@ android {
         // 设备最老到 Android 11，targetSdk 必须落在正式版本上：
         // 环境里只有 SDK 37（Android 17 预览）平台，填 37 会让国产 ROM 直接拒装。
         targetSdk = 34
-        // 发版脚本 / 本地升级联调可从命令行覆盖版本号，例如 -PappVersionCode=590 -PappVersionName=1.5.303
-        versionCode = (project.findProperty("appVersionCode") as? String)?.toInt() ?: 590
-        versionName = (project.findProperty("appVersionName") as? String) ?: "1.5.303"
+        // 发版脚本 / 本地升级联调可从命令行覆盖版本号，例如 -PappVersionCode=591 -PappVersionName=1.5.304
+        versionCode = (project.findProperty("appVersionCode") as? String)?.toInt() ?: 591
+        versionName = (project.findProperty("appVersionName") as? String) ?: "1.5.304"
 
         // 自动更新源：GitHub Releases 最新 release 里的 update.json + 百度网盘备用分享链接。
         // 发版时可从命令行覆盖，不改代码：

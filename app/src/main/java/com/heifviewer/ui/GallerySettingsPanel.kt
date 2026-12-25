@@ -39,7 +39,7 @@ import kotlin.math.roundToInt
  * - **整屏遮罩 = 压暗**：背景退一档，内容依然可辨识，玻璃感只留给卡片本身；
  * - 卡面 = 背板快照（按卡片位置取源矩形）+ 染色 + 顶部薄亮 + 下沿内阴影；
  * - 双层柔影：远层环境影 + 近层关键影；0.6dp 发丝描边；行与行之间只留空白，不画分隔线；
- * - 每行左标签 + 右侧分段控件。前三行两档，末行「外观」三档（系统 / 浅色 / 深色）。
+ * - 每行左标签 + 右侧分段控件。布局 / 排序 / 方向 / 底栏两档（或三档），「外观」三档（系统 / 浅色 / 深色）。
  * 文件夹弹窗（[FolderDialog]）复用同一套材质与遮罩，两套浮层不各画各的。
  */
 class GallerySettingsPanel @JvmOverloads constructor(
@@ -71,12 +71,15 @@ class GallerySettingsPanel @JvmOverloads constructor(
     private val rowDefs = listOf(
         RowDef("布局", listOf("正方形", "原始比例")),
         RowDef("排序", listOf("拍摄时间", "添加时间")),
+        RowDef("方向", listOf("下方最新", "上方最新")),
         RowDef("外观", listOf("系统", "浅色", "深色")),
         RowDef("底栏", listOf("靠左", "居中", "靠右")),
     )
 
     var onThumbMode: ((ThumbMode) -> Unit)? = null
     var onSortField: ((SortField) -> Unit)? = null
+    /** 排序方向：false = 下方最新（默认），true = 上方最新 */
+    var onSortDir: ((Boolean) -> Unit)? = null
     var onAppearance: ((Appearance) -> Unit)? = null
     /** 底部切换胶囊的横向对齐：靠左 / 居中 / 靠右（[ModeSwitchBar] 的那三个常量） */
     var onTabAlign: ((Int) -> Unit)? = null
@@ -91,6 +94,8 @@ class GallerySettingsPanel @JvmOverloads constructor(
 
     private var thumb = ThumbMode.FILL
     private var field = SortField.TAKEN
+    /** 排序方向：默认下方最新；true = 上方最新 */
+    private var newestAtTop = false
     private var appearance = Appearance.SYSTEM
     /** 底栏对齐：靠左 / 居中 / 靠右（默认居中） */
     private var tabAlign = ModeSwitchBar.CENTER
@@ -249,9 +254,10 @@ class GallerySettingsPanel @JvmOverloads constructor(
         visibility = GONE
     }
 
-    fun setState(t: ThumbMode, f: SortField, appearance: Appearance, align: Int) {
+    fun setState(t: ThumbMode, f: SortField, newestTop: Boolean, appearance: Appearance, align: Int) {
         thumb = t
         field = f
+        newestAtTop = newestTop
         this.appearance = appearance
         tabAlign = when (align) {
             ModeSwitchBar.START -> ModeSwitchBar.START
@@ -260,9 +266,10 @@ class GallerySettingsPanel @JvmOverloads constructor(
         }
         syncSeg(0, if (t == ThumbMode.FIT) 1f else 0f)
         syncSeg(1, if (f == SortField.ADDED) 1f else 0f)
-        syncSeg(2, appearance.ordinal.toFloat())
+        syncSeg(2, if (newestTop) 1f else 0f)
+        syncSeg(3, appearance.ordinal.toFloat())
         // 底栏三档：靠左 / 居中 / 靠右
-        syncSeg(3, alignSlot(tabAlign))
+        syncSeg(4, alignSlot(tabAlign))
         invalidate()
     }
 
@@ -289,7 +296,7 @@ class GallerySettingsPanel @JvmOverloads constructor(
      */
     private fun syncSeg(i: Int, target: Float) {
         // 整屏淡化的那 280ms 里胶囊钉在原处：两帧位置一致才不会有双影
-        if (pillHold && i == 2) return
+        if (pillHold && i == 3) return
         val anim = segAnim[i]
         val running = anim != null && anim.isRunning
         // 已经在往同一个目标滑（或刚点完、马上要滑）→ 别抢，让动画自己走过去。
@@ -310,11 +317,11 @@ class GallerySettingsPanel @JvmOverloads constructor(
     /** 淡化结束：把攒下的那一档滑过去 */
     fun releasePill() {
         pillHold = false
-        val want = segTarget[2]
-        if (abs(segPos[2] - want) > 0.01f) {
-            slide(2, want)
+        val want = segTarget[3]
+        if (abs(segPos[3] - want) > 0.01f) {
+            slide(3, want)
         } else {
-            segPos[2] = want
+            segPos[3] = want
             invalidate()
         }
     }
@@ -939,7 +946,7 @@ class GallerySettingsPanel @JvmOverloads constructor(
 
     private fun pick(idx: Int, want: Int) {
         // 外观行的滑动要等换肤淡化结束才开始，交给下面的分支决定
-        if (idx != 2) slide(idx, want.toFloat())
+        if (idx != 3) slide(idx, want.toFloat())
         when (idx) {
             0 -> {
                 thumb = if (want > 0) ThumbMode.FIT else ThumbMode.FILL
@@ -950,11 +957,15 @@ class GallerySettingsPanel @JvmOverloads constructor(
                 onSortField?.invoke(field)
             }
             2 -> {
+                newestAtTop = want > 0
+                onSortDir?.invoke(newestAtTop)
+            }
+            3 -> {
                 appearance = Appearance.entries[want]
                 // 先把目标记下：可能要等整屏淡化结束才真正滑过去
-                segTarget[2] = want.toFloat()
+                segTarget[3] = want.toFloat()
                 onAppearance?.invoke(appearance)
-                if (!pillHold) slide(2, want.toFloat())
+                if (!pillHold) slide(3, want.toFloat())
             }
             else -> {
                 tabAlign = slotAlign(want)

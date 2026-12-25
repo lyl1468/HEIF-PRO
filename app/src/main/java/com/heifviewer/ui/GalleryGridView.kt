@@ -329,7 +329,7 @@ class GalleryGridView @JvmOverloads constructor(
     private var savedCell = 0f
 
     /**
-     * 位置钉在最底（最新那一头）。
+     * 位置钉在底端（默认：最新那一头）。
      *
      * 顺序是 iOS 那一套：最早的在左上、最新的在右下，所以"一进来该看什么"就是最底那一行。
      * 只要人还站在底部（或者刚换了文件夹/换了排序，压根没自己动过），就一帧一帧把
@@ -337,6 +337,24 @@ class GalleryGridView @JvmOverloads constructor(
      * 都不会把人从"最新"那一头甩走。用户自己一上手（ACTION_DOWN）就交还给他。
      */
     private var stickBottom = true
+
+    /**
+     * 顺序方向：false = 默认的「下方最新」（最早在最上、最新在最底）；true = 「上方最新」。
+     *
+     * 打开「上方最新」后列表本身倒过来（最新在第 0 张），所以钉边也跟着换成顶端 [stickTop]：
+     * 进相册、换排序、新照片从顶部挤进来，都停在最新那一头；底排也不再做"铺满"相位。
+     */
+    var newestAtTop = false
+        private set
+    private var stickTop = false
+
+    fun setNewestAtTop(top: Boolean) {
+        if (newestAtTop == top) return
+        newestAtTop = top
+        stickBottom = !top
+        stickTop = top
+        invalidate()
+    }
 
     /**
      * 第 0 行第 0 列放第几张照片（相对偏移，只取 0 与负数）。
@@ -478,7 +496,8 @@ class GalleryGridView @JvmOverloads constructor(
      * 底部从左边线到右边线一整排都是照片。
      */
     private fun restPad(n: Int): Int =
-        if (!flushBottomRow || photos.isEmpty() || n <= 1) 0 else (n - photos.size % n) % n
+        if (newestAtTop || !flushBottomRow || photos.isEmpty() || n <= 1) 0
+        else (n - photos.size % n) % n
 
     /**
      * 底排要不要"铺满"。
@@ -664,13 +683,15 @@ class GalleryGridView @JvmOverloads constructor(
         }
         // keepScroll 是"像素位置不动"：删掉一张后剩下的图各自上移一格，但用户眼前那一行不变
         val keep = if (keepScroll) scrollY else 0f
-        // 换列表之前先问一句"人站在底部吗"：刷新往底部塞了新照片，站在底部的人得跟着一起
-        // 沉到新的底部，不然刚拍的那张就在屏幕下面看不见；站在中间的人一格都不许动。
+        // 换列表之前先问一句"人还站在最新那一头吗"：刷新往最新那头塞了新照片，
+        // 站在那一头的人得跟着一起走，不然刚拍的那张就在屏幕外看不见；站在中间的人一格都不许动。
+        val atTop = scrollY <= 2f
         val atBottom = scrollY >= maxScroll() - 2f
         photos = list
-        stickBottom = !keepScroll || atBottom
+        stickBottom = !newestAtTop && (!keepScroll || atBottom)
+        stickTop = newestAtTop && (!keepScroll || atTop)
         // 列表换了（刷新/换排序/换文件夹）：重排偏移作废，回到标准布局 ——
-        // 相位不再固定成"照片 0 在左上角"，而是让最底那一排铺满（空格退到最上面一行左边）；
+        // 默认方向让最底那一排铺满（空格退到最上面一行左边）；「上方最新」从左上角起排；
         // 捏合时锁住的那一排（bandStart）也随之作废，下次上手重新锁。
         bandStart = -1
         bandCols = 0
@@ -691,8 +712,9 @@ class GalleryGridView @JvmOverloads constructor(
         if (width > 0 && cell <= 0f) applyColumns(preferredColumns(), keepScroll = false)
         // 换列表只换内容，位置尽量按像素留住（keepScroll）；但绝不把顶部留白常驻下来
         scrollY = keep.coerceIn(0f, maxScroll())
-        // 站在底部的人：新列表进来就地落到新的最底（最新那一张），不做任何滚动动画
+        // 站在钉边那一头的人：新列表进来就地落到新的最新那张，不做任何滚动动画
         if (stickBottom) scrollY = maxScroll()
+        if (stickTop) scrollY = 0f
         invalidate()
     }
 
@@ -709,6 +731,7 @@ class GalleryGridView @JvmOverloads constructor(
     /** 放回某个像素位置；找不到对应内容时会被钳到 [0, maxScroll] */
     fun restoreScrollTop(y: Float) {
         stickBottom = false
+        stickTop = false
         scrollY = y.coerceIn(0f, maxScroll())
         invalidate()
     }
@@ -944,8 +967,9 @@ class GalleryGridView @JvmOverloads constructor(
         // 下拉刷新时 setPhotos 会再算一次 preferredColumns()，它读的就是这里，
         // 不写回的话每次都退回默认列数（用户捏到 2 列，刷新一下变回 4 列）
         if (cell > 0f) savedCell = cell
-        // 第一次排版才拿到格宽：这时候 maxScroll() 才有意义，落到底就是落对了
+        // 第一次排版才拿到格宽：这时候 maxScroll() 才有意义，落到钉边那一头就是落对了
         if (stickBottom) scrollY = maxScroll()
+        if (stickTop) scrollY = 0f
         invalidate()
     }
 
@@ -1209,12 +1233,13 @@ class GalleryGridView @JvmOverloads constructor(
                 }
             }
         }
-        // 钉底（iOS 顺序：最新在最底）：在算这一帧位置之前就落到 maxScroll()。
-        // 这样"列表到货 → 排版算出格宽 → 第一帧"中间不会出现一次从顶部滑到底的跳，
-        // 打开就是最新那一行贴底。
+        // 钉边（默认最新在最底 / 上方最新时最新在最顶）：在算这一帧位置之前就落到对应端点。
+        // 这样"列表到货 → 排版算出格宽 → 第一帧"中间不会出现一次从顶部滑到底（或反向）的跳。
         if (stickBottom) {
             val bottom = maxScroll()
             if (scrollY != bottom) scrollY = bottom
+        } else if (stickTop && scrollY != 0f) {
+            scrollY = 0f
         }
         // 原比例：格子没被填满的部分要和页面底色同色（深色纯黑、浅色纯白），
         // 这样照片像是直接浮在画布上，而不是贴在一块灰色方块里。
@@ -2134,8 +2159,9 @@ class GalleryGridView @JvmOverloads constructor(
                 scroller.forceFinished(true)
                 stopBounce()
                 interruptPinchSettle()
-                // 手一碰就交还位置：钉底只是"进来先站在最新那一头"，不是把人锁在底部
+                // 手一碰就交还位置：钉边只是"进来先站在最新那一头"，不是把人锁在底部/顶部
                 stickBottom = false
+                stickTop = false
                 tracker.clear()
                 tracker.addMovement(ev)
                 dragging = false
@@ -2405,9 +2431,10 @@ class GalleryGridView @JvmOverloads constructor(
     private fun beginPinch(ev: MotionEvent) {
         if (photos.isEmpty()) return
         pinchBeginAt = SystemClock.uptimeMillis()
-        // 捏合就是"我上手了"：钉底立刻交还（正常手势 ACTION_DOWN 已经交过一次，
+        // 捏合就是"我上手了"：钉边立刻交还（正常手势 ACTION_DOWN 已经交过一次，
         // 这里是给程序化捏合留的同一条保险）
         stickBottom = false
+        stickTop = false
         pinch.contentW = contentW
         // 先让手势状态机定下横向锚点（左/中/右三分之一），再按同一个锚点锁"锁定组"
         // —— 锁组用哪几张、网格从哪一边长，必须是同一条分界线，否则两边各说各话。
@@ -2763,8 +2790,9 @@ class GalleryGridView @JvmOverloads constructor(
         pinchSimTick?.let { removeCallbacks(it) }
         pinchSimTick = null
         if (pinch.settling) interruptPinchSettle()
-        // 和真实按下同一套前置：捏合就是"我上手了"，钉底立刻交还
+        // 和真实按下同一套前置：捏合就是"我上手了"，钉边立刻交还
         stickBottom = false
+        stickTop = false
         pinchBeginAt = SystemClock.uptimeMillis()
         pinch.contentW = contentW
         // 和真实手势同一条路：先定横向锚点，再锁"双指那一横排"，整段模拟都按它排序

@@ -50,6 +50,8 @@ class GalleryActivity : Activity() {
         const val KEY_CELL = "cell_px"
         const val KEY_THUMB = "thumb_mode"
         const val KEY_FIELD = "sort_field"
+        /** 排序方向：false = 下方最新（默认），true = 上方最新 */
+        const val KEY_NEWEST_TOP = "sort_newest_top"
         const val KEY_APPEARANCE = "appearance"
         /** 底部切换栏对齐：靠左 / 居中 / 靠右，默认居中 */
         const val KEY_ALIGN = "tab_align"
@@ -205,6 +207,8 @@ class GalleryActivity : Activity() {
 
     private var thumbMode = ThumbMode.FILL
     private var sortField = SortField.TAKEN
+    /** 照片按时间排的摆放方向：默认 false = 下方最新，true = 上方最新 */
+    private var newestAtTop = false
     private var tree: Uri? = null
     private var awaitingAllFiles = false
     /** 文件夹卡：重扫完成后由它自己收掉，所以宿主留一份引用 */
@@ -502,6 +506,8 @@ class GalleryActivity : Activity() {
             .getOrDefault(ThumbMode.FILL)
         sortField = runCatching { SortField.valueOf(prefs.getString(KEY_FIELD, SortField.TAKEN.name)!!) }
             .getOrDefault(SortField.TAKEN)
+        newestAtTop = prefs.getBoolean(KEY_NEWEST_TOP, false)
+        grid.setNewestAtTop(newestAtTop)
 
         grid.onOpen = { open(it) }
         grid.onColumnsChanged = {
@@ -588,6 +594,12 @@ class GalleryActivity : Activity() {
         panel.onSortField = { f ->
             sortField = f
             prefs.edit().putString(KEY_FIELD, f.name).apply()
+            reorder()
+        }
+        panel.onSortDir = { top ->
+            newestAtTop = top
+            prefs.edit().putBoolean(KEY_NEWEST_TOP, top).apply()
+            grid.setNewestAtTop(top)
             reorder()
         }
         panel.onAppearance = { a -> applyAppearance(a) }
@@ -1152,7 +1164,7 @@ class GalleryActivity : Activity() {
                 }
             }
         }
-        libraryPhotos = PhotoOrder.forWall(PhotoOrder.sorted(visible, sortField, SortDir.NEWEST))
+        libraryPhotos = PhotoOrder.forWall(PhotoOrder.sorted(visible, sortField, SortDir.NEWEST), newestAtTop)
         buildAlbums()
         if (watching) armFileObservers()
         // 不做 prune：收藏本来就是"当前这批照片里被收藏的那几张"投影出来的，
@@ -1939,7 +1951,7 @@ class GalleryActivity : Activity() {
         settingsScrim.alpha = Theme.palette.scrim / 255f
         // 放在 open() 之后：open() 会清掉换肤期间的"先别动"锁，
         // 这时再来对齐选中态才是最终生效的那一次
-        panel.setState(thumbMode, sortField, Theme.appearance, tabAlign)
+        panel.setState(thumbMode, sortField, newestAtTop, Theme.appearance, tabAlign)
         refreshUpdateHint()
     }
 
@@ -1965,15 +1977,24 @@ class GalleryActivity : Activity() {
         }, if (wasOpen) 190L else 0L)
     }
 
-    /** 打开作者小红书账号首页：优先直接拉起小红书 App，未安装时回退系统浏览器 */
+    /** 私信反馈问题：直接用系统浏览器打开作者小红书链接，不再直接拉起小红书 App */
     private fun openXhsProfile() {
         val uri = Uri.parse(DonateSheet.XHS_URL)
-        val inApp = Intent(Intent.ACTION_VIEW, uri).setPackage("com.xingin.xhs")
-        val opened = runCatching { startActivity(inApp); true }.getOrElse {
+        // 解析系统默认浏览器包名，避免 xhslink 被小红书 App 的 App Links 接管
+        val browserPkg = runCatching {
+            val probe = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER)
+            packageManager.resolveActivity(probe, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+                ?.activityInfo?.packageName
+        }.getOrNull()
+        val external = Intent(Intent.ACTION_VIEW, uri).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            if (!browserPkg.isNullOrBlank()) setPackage(browserPkg)
+        }
+        val opened = runCatching { startActivity(external); true }.getOrElse {
             runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)); true }.getOrDefault(false)
         }
         if (!opened) {
-            Toast.makeText(this, "无法打开小红书", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "无法打开浏览器", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -2944,7 +2965,7 @@ class GalleryActivity : Activity() {
         if (::renameSheet.isInitialized) renameSheet.refreshTheme()
         if (::removeSheet.isInitialized) removeSheet.paintSkin()
         // 外部改主题（如跟随系统后台切换）后，把面板各行选中态与当前设置重新对齐
-        panel.setState(thumbMode, sortField, Theme.appearance, tabAlign)
+        panel.setState(thumbMode, sortField, newestAtTop, Theme.appearance, tabAlign)
         applySystemBarIcons()
     }
 

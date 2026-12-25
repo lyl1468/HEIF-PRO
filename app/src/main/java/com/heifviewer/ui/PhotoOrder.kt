@@ -47,14 +47,15 @@ object PhotoOrder {
     }
 
     /**
-     * 墙上的摆放顺序：iOS 原生相册那一套 —— **最早的在左上角，最新的在右下角**。
+     * 墙上的摆放顺序（系统默认）：iOS 原生相册那一套 —— **最早的在左上角，最新的在右下角**。
      *
      * 所以入口一进来停在最底那一行（最新），往上翻才是更早的照片，翻到顶就是相册开头。
-     * 这里只把 [sorted] 的结果整个倒过来，不参与排序本身：排序口径仍然只有一处，
+     * [newestAtTop] 打开时反过来：最新的在第一行，往下翻才是更早的照片。
+     * 这里只把 [sorted] 的结果整个倒过来（或不倒），不参与排序本身：排序口径仍然只有一处，
      * 墙、查看器、翻页、打开转场吃的都是同一个数组，倒序也是一起倒，不会出现"点 A 开 B"。
      */
-    fun forWall(sorted: List<Photo>): List<Photo> =
-        if (sorted.size < 2) sorted else sorted.asReversed()
+    fun forWall(sorted: List<Photo>, newestAtTop: Boolean = false): List<Photo> =
+        if (newestAtTop || sorted.size < 2) sorted else sorted.asReversed()
 
     /** 两个时间轴各自的取值，只此一处 */
     private fun key(p: Photo, field: SortField): Long =
