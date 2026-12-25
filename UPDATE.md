@@ -6,7 +6,7 @@ App 内设置菜单的「检查更新」读取 GitHub Releases 最新 release �
 
 ```bash
 ./gradlew assembleRelease \
-  -PupdateManifestUrl=https://github.com/<owner>/<repo>/releases/latest/download/update.json \
+  -PupdateManifestUrl=https://github.com/lyl1468/HEIF-PRO/releases/latest/download/update.json \
   -PupdateFallbackUrl=https://pan.baidu.com/s/xxxx?pwd=abcd
 ```
 
@@ -30,7 +30,7 @@ cat > update.json <<JSON
   "versionCode": 590,
   "versionName": "1.5.303",
   "notes": "• 第一条更新内容\n• 第二条更新内容",
-  "apkUrl": "https://github.com/<owner>/<repo>/releases/download/v1.5.303/HEIF-PRO-1.5.303.apk",
+  "apkUrl": "https://github.com/lyl1468/HEIF-PRO/releases/download/v1.5.302/HEIF-PRO-1.5.302.apk",
   "sha256": "$SHA",
   "size": $SIZE,
   "fallbackUrl": "https://pan.baidu.com/s/xxxx?pwd=abcd"

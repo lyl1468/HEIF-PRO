@@ -18,6 +18,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.heifviewer.update.UpdateCancelledException
 import com.heifviewer.update.UpdateCenter
+import com.heifviewer.update.UpdateHttpException
 import com.heifviewer.update.UpdateManifest
 import java.io.File
 import java.util.Locale
@@ -362,9 +363,16 @@ class UpdateSheet @JvmOverloads constructor(
             } catch (e: Throwable) {
                 if (e is UpdateCancelledException) return@Thread
                 postFor(id) {
-                    errorText = UpdateCenter.describeError(e, downloading = false)
-                    errorHasManifest = false
-                    mode = Mode.ERROR
+                    // GitHub 仓库还没有发布任何 Release 时清单就是 404，对用户而言等价于“暂无更新”
+                    if (e is UpdateHttpException && e.code == 404) {
+                        errorText = ""
+                        errorHasManifest = false
+                        mode = Mode.UP_TO_DATE
+                    } else {
+                        errorText = UpdateCenter.describeError(e, downloading = false)
+                        errorHasManifest = false
+                        mode = Mode.ERROR
+                    }
                     render()
                 }
             }
