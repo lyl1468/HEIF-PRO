@@ -23,8 +23,8 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * 赞赏作者卡（2026-12 苹果式改版）：顶部为小号应用身份行 + 两行主文案，
- * 中间是一条中性分段胶囊切换微信支付 / 支付宝付款码，底部为分割线 + 私信反馈入口行。
+ * 赞赏作者卡（2026-12 苹果式改版）：顶部为小号身份行「谢谢你的支持」，
+ * 中间是中性分段胶囊切换微信支付 / 支付宝付款码，下方为居中主文案，底部为分割线 + 私信反馈入口行。
  *
  * 壳和检查更新共用：居中 [GlassCard] 毛玻璃 + 右上角圆形关闭。
  * 二维码保留纯白底保证可扫；卡片只放码，不再写「个人付款码」。
@@ -63,7 +63,6 @@ class DonateSheet @JvmOverloads constructor(
 
     private val hero = LinearLayout(context)
     private val lead = TextView(context)
-    private val thanks = TextView(context)
 
     private val payTrack = FrameLayout(context)
     private val payThumb = View(context)
@@ -135,7 +134,7 @@ class DonateSheet @JvmOverloads constructor(
                 }
         )
 
-        // 顶部身份行：24dp 应用图标 + 小号「赞赏作者」
+        // 顶部身份行：24dp 应用图标 + 小号「谢谢你的支持」
         identityRow.orientation = LinearLayout.HORIZONTAL
         identityRow.gravity = Gravity.CENTER_VERTICAL
         identityIcon.setImageResource(R.drawable.ic_app_profile)
@@ -149,7 +148,7 @@ class DonateSheet @JvmOverloads constructor(
             typeface = sans(650)
             includeFontPadding = false
             letterSpacing = 0.02f
-            text = "赞赏作者"
+            text = "谢谢你的支持"
             gravity = Gravity.CENTER_VERTICAL
         }
         identityRow.addView(
@@ -158,35 +157,6 @@ class DonateSheet @JvmOverloads constructor(
                 .apply { leftMargin = dp(8f).roundToInt() }
         )
         column.addView(identityRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(30f).roundToInt()))
-
-        // 作者心意：两行主文案 + 一行副文案，全部左对齐
-        hero.orientation = LinearLayout.VERTICAL
-        hero.gravity = Gravity.START
-        lead.apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f)
-            typeface = sans(650)
-            includeFontPadding = false
-            letterSpacing = -0.02f
-            setLineSpacing(dp(3f), 1f)
-            text = "按下快门的现场，\n值得被更好呈现。"
-        }
-        hero.addView(lead, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        thanks.apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = sans(450)
-            includeFontPadding = false
-            text = "谢谢你的支持"
-        }
-        hero.addView(
-            thanks,
-            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(7f).roundToInt() }
-        )
-        column.addView(
-            hero,
-            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(18f).roundToInt() }
-        )
 
         // 支付方式：中性分段胶囊轨道 + 中性滑块，微信支付在左并默认选中
         payTrack.clipChildren = false
@@ -224,7 +194,7 @@ class DonateSheet @JvmOverloads constructor(
         column.addView(
             payTrack,
             LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(TRACK_H).roundToInt())
-                .apply { topMargin = dp(20f).roundToInt() }
+                .apply { topMargin = dp(14f).roundToInt() }
         )
 
         // 二维码：通栏白卡，高度固定 200dp，只放码
@@ -240,13 +210,33 @@ class DonateSheet @JvmOverloads constructor(
                 .apply { topMargin = dp(12f).roundToInt() }
         )
 
+        // 底部主文案：居中、常规字重
+        hero.orientation = LinearLayout.VERTICAL
+        hero.gravity = Gravity.CENTER_HORIZONTAL
+        lead.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f)
+            typeface = sans(400)
+            includeFontPadding = false
+            letterSpacing = -0.02f
+            setLineSpacing(dp(3f), 1f)
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            text = "你按下快门的现场\n值得被更好呈现"
+        }
+        hero.addView(lead, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        column.addView(
+            hero,
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(17f).roundToInt() }
+        )
+
         // 底部入口：发丝分割线 + 大圆角胶囊行的「私信反馈问题」
         divider.setBackgroundColor(Theme.palette.hairline)
         column.addView(
             divider,
             LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, max(1, dp(0.5f).roundToInt()))
                 .apply {
-                    topMargin = dp(18f).roundToInt()
+                    topMargin = dp(16f).roundToInt()
                     leftMargin = dp(2f).roundToInt()
                     rightMargin = dp(2f).roundToInt()
                 }
@@ -421,7 +411,6 @@ class DonateSheet @JvmOverloads constructor(
         closeBtn.colorFilter = PorterDuffColorFilter(p.textSecondary, PorterDuff.Mode.SRC_IN)
         identityTitle.setTextColor(p.textBright)
         lead.setTextColor(p.textBright)
-        thanks.setTextColor(p.textSecondary)
 
         payTrack.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
