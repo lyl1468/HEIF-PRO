@@ -319,6 +319,7 @@ object HeifLoader {
         cacheGen++
         if (!gainMapOnly) {
             dropCompanion()
+            dropHeicFullCache()
             previewCache.evictAll()
             fullCache.evictAll()
             return
@@ -331,6 +332,7 @@ object HeifLoader {
     fun trimMemory(level: Int) {
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             cacheGen++
+            dropHeicFullCache()
             previewCache.evictAll()
             fullCache.evictAll()
         }
@@ -347,6 +349,7 @@ object HeifLoader {
      */
     fun prepareForExport() {
         dropCompanion()
+        dropHeicFullCache()
         previewCache.evictAll()
         fullCache.evictAll()
         memCache.trimToSize(48 * 1024 * 1024)
@@ -558,7 +561,7 @@ object HeifLoader {
                 val fast = platformDecode(context, uri, maxDim)
                 if (fast != null) {
                     // 容器探不通（probe 失败）时不报错：平台解出来了就按它的尺寸现拼一份信息
-                    val base = if (raw != null) infoOf(raw) else platformInfo(fast)
+                    val base = if (raw != null) infoOf(raw) else platformInfo(fast, uri)
                     val gp = AppleGain.params(context, uri)
                     val info = if (gp != null) base.copy(transfer = "Adaptive HDR", hasGainMap = true) else base
                     if (hdr && gp != null) {
@@ -1498,10 +1501,26 @@ object HeifLoader {
         return bit <= 8 && trc != 16 && trc != 18
     }
 
+    /** 平台解码看到的原图正立尺寸（probe 失败时也用它当坐标系基准） */
+    private val platformSizeLock = Any()
+    private val platformSizeCache = HashMap<String, Pair<Int, Int>>()
+
+    private fun rememberPlatformSize(uri: Uri, w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
+        synchronized(platformSizeLock) {
+            if (platformSizeCache.size > 12) platformSizeCache.clear()
+            platformSizeCache[uri.toString()] = w to h
+        }
+    }
+
+    private fun platformSizeOf(uri: Uri): Pair<Int, Int>? =
+        synchronized(platformSizeLock) { platformSizeCache[uri.toString()] }
+
     /** 平台解码：只给目标尺寸，方向和色彩都由系统处理（irot 已应用，位图是正立的） */
     private fun platformDecode(context: Context, uri: Uri, maxDim: Int): Bitmap? = runCatching {
         val src = android.graphics.ImageDecoder.createSource(context.contentResolver, uri)
         val bmp = android.graphics.ImageDecoder.decodeBitmap(src) { d, info, _ ->
+            rememberPlatformSize(uri, info.size.width, info.size.height)
             val (w, h) = scaleTo(info.size.width, info.size.height, maxDim)
             d.setTargetSize(w, h)
             d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
@@ -1518,7 +1537,7 @@ object HeifLoader {
     }.getOrNull()
 
     /** 容器探不通、只有平台位图时用来兜底的容器信息（8bit HEIC，色彩跟位图走） */
-    private fun platformInfo(bmp: Bitmap): HeifInfo {
+    private fun platformInfo(bmp: Bitmap, uri: Uri): HeifInfo {
         val cs = runCatching { bmp.colorSpace?.name }.getOrNull()
         val label = when {
             cs == null -> "sRGB"
@@ -1526,8 +1545,11 @@ object HeifLoader {
             cs.contains("2020") -> "BT.2020"
             else -> "sRGB"
         }
+        // 底图可能是按屏幕尺寸缩过的；原图尺寸必须用解码器给的 info.size，
+        // 否则 info.width 变成屏幕长边，会误判成"底图已经等于原图"而不再请求 1:1 补丁。
+        val orig = platformSizeOf(uri)
         return HeifInfo(
-            width = bmp.width, height = bmp.height,
+            width = orig?.first ?: bmp.width, height = orig?.second ?: bmp.height,
             chroma = "4:2:0", bitDepth = 8,
             colorSpace = label, transfer = "SDR", fullRange = true
         )
@@ -1546,18 +1568,64 @@ object HeifLoader {
      * 平台解码器没有"只解一块"的接口，只能整张解出来再裁 —— 但补丁是要和底图**同色**的：
      * 底图已经是平台解出来的 P3 位图，补丁若走原生那条线（按 BT.709 解），换上去的瞬间
      * 颜色会跳一下。所以宁可多解一次整图，也要同源。
-     * 整图按 1:1 的需求封顶（30MP），存一份单条缓存，平移换块时不用重解。
+     * 整图存一份单条缓存，平移换块时不用重解。
+     *
+     * 长边 6000 只作为兜底：48MP iPhone HEIC（8064×6048）等超过 6000 的原图如果还压在
+     * 6000，补丁只有 0.74× 原图采样，放到最大永远少一档细节。内存够时按原图尺寸解；
+     * 内存不够或原图过大（>5500 万像素）再退回 6000，不赌 OOM。
      */
     private var heicFullUri: String? = null
     private var heicFullBmp: Bitmap? = null
+    private val heicFullLock = Any()
+
+    private fun platformOriginalSize(uri: Uri, raw: IntArray?): Pair<Int, Int>? {
+        if (raw != null) {
+            val rot = if (raw.size > 8) raw[8] else 0
+            return if (rot % 2 == 1) raw[1] to raw[0] else raw[0] to raw[1]
+        }
+        return platformSizeOf(uri)
+    }
+
+    private fun platformRegionDecodeDim(orig: Pair<Int, Int>?): Int {
+        if (orig == null) return 6000
+        val (w, h) = orig
+        val long = maxOf(w, h)
+        if (long <= 6000) return 6000
+        val px = w.toLong() * h.toLong()
+        val bytes = px * 4L
+        val budget = Runtime.getRuntime().maxMemory() * 42L / 100L
+        return if (px <= 55_000_000L && bytes <= budget) long else 6000
+    }
+
+    /** 离开查看器/内存吃紧时只断引用，不 recycle：正在裁的那一帧还可能用着它，交给 GC 收 */
+    private fun dropHeicFullCache() {
+        synchronized(heicFullLock) {
+            heicFullBmp = null
+            heicFullUri = null
+        }
+    }
 
     private fun platformRegionFull(context: Context, uri: Uri): Bitmap? {
         val key = uri.toString()
-        heicFullBmp?.let { if (!it.isRecycled && heicFullUri == key) return it }
-        val bmp = platformDecode(context, uri, 6000) ?: return null
-        heicFullBmp?.recycle()
-        heicFullUri = key
-        heicFullBmp = bmp
+        synchronized(heicFullLock) {
+            val cur = heicFullBmp
+            if (cur != null && !cur.isRecycled && heicFullUri == key) return cur
+            heicFullBmp = null
+            heicFullUri = null
+            // 换图前先放掉上一张，避免两张 48MP 整图同时驻留；regionWorker 单线程，不会误伤在用的缓存
+            if (cur != null && !cur.isRecycled) cur.recycle()
+        }
+        val orig = platformOriginalSize(uri, probeOf(context, uri))
+        val dim = platformRegionDecodeDim(orig)
+        val bmp = platformDecode(context, uri, dim)
+            ?: if (dim > 6000) platformDecode(context, uri, 6000) else null
+            ?: return null
+        synchronized(heicFullLock) {
+            val old = heicFullBmp
+            if (old != null && old !== bmp && !old.isRecycled) old.recycle()
+            heicFullUri = key
+            heicFullBmp = bmp
+        }
         return bmp
     }
 
@@ -1627,12 +1695,11 @@ object HeifLoader {
 
     /** 这张图的正立原高 */
     private fun h0Of(context: Context, uri: Uri, fallback: Bitmap): Int {
-        val pfd = openFd(context, uri) ?: return fallback.height
-        return pfd.use { fd ->
-            val raw = probeOf(context, uri) ?: return fallback.height
+        probeOf(context, uri)?.let { raw ->
             val rot = if (raw.size > 8) raw[8] else 0
-            if (rot % 2 == 1) raw[0] else raw[1]
+            return if (rot % 2 == 1) raw[0] else raw[1]
         }
+        return platformSizeOf(uri)?.second ?: fallback.height
     }
 
     /** 这张图的正立原宽（补丁坐标系的基准） */
@@ -1655,12 +1722,11 @@ object HeifLoader {
     }
 
     private fun w0Of(context: Context, uri: Uri, fallback: Bitmap): Int {
-        val pfd = openFd(context, uri) ?: return fallback.width
-        return pfd.use { fd ->
-            val raw = probeOf(context, uri) ?: return fallback.width
+        probeOf(context, uri)?.let { raw ->
             val rot = if (raw.size > 8) raw[8] else 0
-            if (rot % 2 == 1) raw[1] else raw[0]
+            return if (rot % 2 == 1) raw[1] else raw[0]
         }
+        return platformSizeOf(uri)?.first ?: fallback.width
     }
 
     /**
