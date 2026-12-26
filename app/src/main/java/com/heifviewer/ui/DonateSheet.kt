@@ -1,6 +1,10 @@
 package com.heifviewer.ui
 
+import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
@@ -8,6 +12,10 @@ import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
@@ -18,16 +26,21 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import com.heifviewer.R
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * 赞赏作者卡（2026-12 苹果式改版）：顶部为小号身份行「谢谢你的支持」，
- * 中间是中性分段胶囊切换微信支付 / 支付宝付款码，下方为居中主文案，底部为分割线 + 私信反馈入口行。
+ * 赞赏作者卡（2026-12 苹果式改版）：顶部为小号身份行「谢谢你的支持」+ 居中主文案，
+ * 中间是中性分段胶囊切换微信赞赏码 / 支付宝赞赏码，白卡内含扫一扫提示，
+ * 下方是保存二维码按钮，底部为分割线 + 私信反馈入口行。
  *
  * 壳和检查更新共用：居中 [GlassCard] 毛玻璃 + 右上角圆形关闭。
- * 二维码保留纯白底保证可扫；卡片只放码，不再写「个人付款码」。
+ * 二维码保留纯白底保证可扫；白卡内只放码与「扫一扫 → 相册选码」提示。
  */
 class DonateSheet @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null
@@ -79,6 +92,7 @@ class DonateSheet @JvmOverloads constructor(
     private val alipayCard = FrameLayout(context)
     private val wechatImg = ImageView(context)
     private val alipayImg = ImageView(context)
+    private val saveQrBtn = TextView(context)
 
     private val divider = View(context)
     private val xhsRow = LinearLayout(context)
@@ -88,6 +102,7 @@ class DonateSheet @JvmOverloads constructor(
 
     /** 0 = 微信支付（左，默认），1 = 支付宝（右） */
     private var pay = 0
+    private var saveFeedbackToken = 0
 
     init {
         visibility = GONE
@@ -158,6 +173,26 @@ class DonateSheet @JvmOverloads constructor(
         )
         column.addView(identityRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(30f).roundToInt()))
 
+        // 主文案：居中、常规字重，位于支付 Tab 上方
+        hero.orientation = LinearLayout.VERTICAL
+        hero.gravity = Gravity.CENTER_HORIZONTAL
+        lead.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f)
+            typeface = sans(400)
+            includeFontPadding = false
+            letterSpacing = -0.02f
+            setLineSpacing(dp(3f), 1f)
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            text = "你按下快门的现场\n值得被更好呈现"
+        }
+        hero.addView(lead, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        column.addView(
+            hero,
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dp(14f).roundToInt() }
+        )
+
         // 支付方式：中性分段胶囊轨道 + 中性滑块，微信支付在左并默认选中
         payTrack.clipChildren = false
         payTrack.clipToPadding = false
@@ -197,11 +232,11 @@ class DonateSheet @JvmOverloads constructor(
                 .apply { topMargin = dp(14f).roundToInt() }
         )
 
-        // 二维码：通栏白卡，高度固定 200dp，只放码
+        // 二维码：通栏白卡，高度固定 200dp，码下内嵌扫一扫相册提示
         payStage.clipChildren = false
         payStage.clipToPadding = false
-        buildQrCard(wechatCard, wechatImg, R.drawable.donate_wechat, "微信付款码")
-        buildQrCard(alipayCard, alipayImg, R.drawable.donate_alipay, "支付宝付款码")
+        buildQrCard(wechatCard, wechatImg, R.drawable.donate_wechat, "微信赞赏码", "微信扫一扫 → 相册选码")
+        buildQrCard(alipayCard, alipayImg, R.drawable.donate_alipay, "支付宝付款码", "支付宝扫一扫 → 相册选码")
         payStage.addView(wechatCard, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         payStage.addView(alipayCard, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         column.addView(
@@ -210,24 +245,25 @@ class DonateSheet @JvmOverloads constructor(
                 .apply { topMargin = dp(12f).roundToInt() }
         )
 
-        // 底部主文案：居中、常规字重
-        hero.orientation = LinearLayout.VERTICAL
-        hero.gravity = Gravity.CENTER_HORIZONTAL
-        lead.apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f)
-            typeface = sans(400)
+        // 保存二维码：通栏毛玻璃胶囊，保存当前支付方式的纯二维码到相册
+        saveQrBtn.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            typeface = sans(560)
             includeFontPadding = false
-            letterSpacing = -0.02f
-            setLineSpacing(dp(3f), 1f)
+            letterSpacing = -0.01f
             gravity = Gravity.CENTER
-            textAlignment = View.TEXT_ALIGNMENT_CENTER
-            text = "你按下快门的现场\n值得被更好呈现"
+            isSingleLine = true
+            text = "保存二维码"
+            contentDescription = "保存二维码到相册"
+            isClickable = true
+            isFocusable = true
+            Press.attach(this, ButtonKind.LIST_ROW)
+            setOnClickListener { saveCurrentQr() }
         }
-        hero.addView(lead, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         column.addView(
-            hero,
-            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(17f).roundToInt() }
+            saveQrBtn,
+            LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(44f).roundToInt())
+                .apply { topMargin = dp(12f).roundToInt() }
         )
 
         // 底部入口：发丝分割线 + 大圆角胶囊行的「私信反馈问题」
@@ -321,18 +357,103 @@ class DonateSheet @JvmOverloads constructor(
         )
     }
 
-    private fun buildQrCard(box: FrameLayout, img: ImageView, res: Int, desc: String) {
+    private fun buildQrCard(box: FrameLayout, img: ImageView, res: Int, desc: String, hintText: String) {
         box.clipChildren = false
         box.clipToPadding = false
         img.setImageResource(res)
         img.scaleType = ImageView.ScaleType.FIT_CENTER
         img.contentDescription = desc
         img.setBackgroundColor(Color.WHITE)
+        // 下方留出提示文字高度：提示贴白卡底部，二维码在其上方居中
+        val hintBottom = dp(10f).roundToInt()
+        val hintGap = dp(6f).roundToInt()
+        val hintHeight = dp(15f).roundToInt()
         box.addView(
             img,
             FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
-                .apply { setMargins(dp(QR_PAD).roundToInt(), dp(QR_PAD).roundToInt(), dp(QR_PAD).roundToInt(), dp(QR_PAD).roundToInt()) }
+                .apply {
+                    setMargins(
+                        dp(QR_PAD).roundToInt(), dp(12f).roundToInt(),
+                        dp(QR_PAD).roundToInt(), hintBottom + hintHeight + hintGap
+                    )
+                }
         )
+        val hint = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = sans(500)
+            includeFontPadding = false
+            setTextColor(0xFF8E8E93.toInt())
+            gravity = Gravity.CENTER
+            isSingleLine = true
+            text = hintText
+        }
+        box.addView(
+            hint,
+            FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+                .apply { bottomMargin = hintBottom }
+        )
+    }
+
+    /** 保存当前支付方式的纯二维码图片到系统相册（Pictures/HEIF PRO） */
+    private fun saveCurrentQr() {
+        val appCtx = context.applicationContext
+        val isWechat = pay == 0
+        val res = if (isWechat) R.drawable.donate_wechat else R.drawable.donate_alipay
+        val label = if (isWechat) "微信赞赏码" else "支付宝赞赏码"
+        Thread {
+            val ok = runCatching { saveQrToGallery(appCtx, res, label) }.getOrDefault(false)
+            Handler(Looper.getMainLooper()).post {
+                if (ok) {
+                    val token = ++saveFeedbackToken
+                    saveQrBtn.text = "已保存到相册"
+                    saveQrBtn.postDelayed({
+                        if (token == saveFeedbackToken) saveQrBtn.text = "保存二维码"
+                    }, 1200L)
+                } else {
+                    Toast.makeText(appCtx, "保存二维码失败", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun saveQrToGallery(ctx: Context, res: Int, label: String): Boolean {
+        val src = BitmapFactory.decodeResource(ctx.resources, res) ?: return false
+        val bmp = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        Canvas(bmp).apply {
+            drawColor(Color.WHITE)
+            drawBitmap(src, 0f, 0f, null)
+        }
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val resolver = ctx.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "HEIF PRO_${label}_$stamp.png")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/HEIF PRO")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        if (uri == null) {
+            src.recycle()
+            bmp.recycle()
+            return false
+        }
+        var ok = false
+        try {
+            resolver.openOutputStream(uri)?.use { out ->
+                ok = bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            if (ok) {
+                val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+                resolver.update(uri, done, null, null)
+            }
+        } catch (_: Throwable) {
+            ok = false
+        } finally {
+            if (!ok) runCatching { resolver.delete(uri, null, null) }
+            src.recycle()
+            bmp.recycle()
+        }
+        return ok
     }
 
     /** 把滑块放到当前档位；宽度跟随轨道一半，按需带弹簧滑动 */
@@ -429,6 +550,14 @@ class DonateSheet @JvmOverloads constructor(
                 setStroke(max(1, (0.6f * density).roundToInt()), 0x0D000000)
             }
             cardView.elevation = if (p.isDark) 0f else dp(3f)
+        }
+
+        saveQrBtn.setTextColor(p.textBright)
+        saveQrBtn.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(22f)
+            setColor(p.trackFill)
+            setStroke(max(1, (0.6f * density).roundToInt()), p.trackRim)
         }
 
         divider.setBackgroundColor(p.hairline)
