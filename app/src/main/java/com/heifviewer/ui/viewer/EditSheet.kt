@@ -2038,11 +2038,13 @@ class EditSheet @JvmOverloads constructor(
         val p = Theme.palette
         val accent = p.accent
         val idle = if (p.isDark) 0xCCFFFFFF.toInt() else p.segMuted
+        // 浅色玻璃底色接近白，选中块若再用纯白 knobFill 会与胶囊融在一起；改用 on 态发丝底
+        val onFill = if (p.isDark) p.knobFill else p.barButtonOn
         for ((i, tv) in toneZoneSegs.withIndex()) {
             val on = i == toneZone
             tv.background = if (on) GradientDrawable().apply {
                 cornerRadius = context.dp(16f)
-                setColor(p.knobFill)
+                setColor(onFill)
             } else null
             tv.setTextColor(if (on) accent else idle)
             tv.typeface = if (on) tfMedium else tfRegular
