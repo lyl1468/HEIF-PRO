@@ -57,6 +57,7 @@ import com.heifviewer.ui.Chip
 import com.heifviewer.ui.ButtonKind
 import com.heifviewer.ui.Curves
 import com.heifviewer.ui.Favorites
+import com.heifviewer.ui.FilesLauncher
 import com.heifviewer.ui.Trash
 import com.heifviewer.ui.ADDED_SRC_SELF
 import com.heifviewer.ui.ADDED_SRC_STAT
@@ -4813,45 +4814,12 @@ class ViewerActivity : Activity(), PhotoDeck.Provider, ViewerRoot.Host {
      */
     private fun revealInFiles(fileUri: Uri) {
         val dir = fileUri.path?.let { File(it).parentFile }
-        val docId = dir?.let { documentIdOf(it) }
-        val uri = docId?.let {
-            runCatching {
-                android.provider.DocumentsContract.buildDocumentUri(
-                    "com.android.externalstorage.documents", it
-                )
-            }.getOrNull()
-        }
-        if (uri == null) {
+        if (dir == null) {
             Toast.makeText(this, "无法打开文件管理器", Toast.LENGTH_SHORT).show()
             return
         }
-        val types = listOf("vnd.android.document/directory", "resource/folder")
-        val packages = listOf(null, "com.android.documentsui", "com.google.android.documentsui")
-        for (type in types) for (pkg in packages) {
-            val i = Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, type)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (pkg != null) i.setPackage(pkg)
-            if (i.resolveActivity(packageManager) == null) continue
-            if (runCatching { startActivity(i) }.isSuccess) return
-        }
-        Toast.makeText(this, "未安装文件管理器", Toast.LENGTH_SHORT).show()
-    }
-
-    /** 绝对路径 → DocumentsUI 的 documentId（primary:sony HIF/back / 1B2C-3D4E:DCIM） */
-    private fun documentIdOf(dir: File): String? {
-        val canon = runCatching { dir.canonicalPath }.getOrNull()?.trimEnd('/') ?: return null
-        val primary = runCatching {
-            android.os.Environment.getExternalStorageDirectory().canonicalPath
-        }.getOrNull()?.trimEnd('/')
-        return when {
-            primary != null && canon.startsWith("$primary/") ->
-                "primary:" + canon.removePrefix("$primary/")
-            canon.startsWith("/storage/") -> {
-                val rest = canon.removePrefix("/storage/")
-                if (rest.contains('/')) "${rest.substringBefore('/')}:" + rest.substringAfter('/') else null
-            }
-            else -> null
+        if (!FilesLauncher.reveal(this, dir)) {
+            Toast.makeText(this, "没有可打开的文件管理器", Toast.LENGTH_SHORT).show()
         }
     }
 
