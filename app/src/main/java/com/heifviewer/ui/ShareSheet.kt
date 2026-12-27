@@ -31,7 +31,7 @@ import java.io.File
  * 复制 / 移动 / 导出前的「选择目标文件夹」弹窗。
  *
  * 顶层：相簿文件夹；点文件夹逐级进入目录，顶部面包屑可跳回任意上级，右上角「新建」只在进入目录后可用。
- * 列表下方固定悬浮「其他文件夹」入口（不随列表滚动），点它进入所有文件的目录树逐级挑选。
+ * 列表下方固定悬浮「所有文件」入口（不随列表滚动），点它进入所有文件的目录树逐级挑选。
  * 底部只留两颗玻璃胶囊：「取消」+ 随 [Mode] 变化的主按钮（复制到文件夹 / 移动到文件夹 / 导出到此处）。
  */
 class ShareSheet @JvmOverloads constructor(
@@ -80,7 +80,7 @@ class ShareSheet @JvmOverloads constructor(
     private val scroll = BouncyScrollView(context)
     private val rows = LinearLayout(context)
 
-    /** 始终钉在底部按钮上方的「其他文件夹」入口，不随列表滚动 */
+    /** 始终钉在底部按钮上方的「所有文件」入口，不随列表滚动 */
     private val otherBlock = LinearLayout(context)
     private val otherDivider = View(context)
     private val otherRow = LinearLayout(context)
@@ -218,7 +218,7 @@ class ShareSheet @JvmOverloads constructor(
             LinearLayout.LayoutParams(-1, 0).apply { weight = 1f }
         )
 
-        // ---- 其他文件夹：固定悬浮在底部按钮上方的小条，不随上面的列表滚动
+        // ---- 所有文件：固定悬浮在底部按钮上方的小条，不随上面的列表滚动
         otherBlock.orientation = LinearLayout.VERTICAL
         buildOtherBlock()
         card.addView(otherBlock, LinearLayout.LayoutParams(-1, context.dpi(51f)))
@@ -537,7 +537,7 @@ class ShareSheet @JvmOverloads constructor(
         otherIcon.setImageResource(R.drawable.ic_folder_sf)
         otherIcon.scaleType = ImageView.ScaleType.FIT_CENTER
         otherIcon.setColorFilter(Theme.palette.accent, PorterDuff.Mode.SRC_IN)
-        otherLabel.text = "其他文件夹"
+        otherLabel.text = "所有文件"
         otherLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
         otherLabel.setTextColor(Theme.palette.text)
         otherLabel.includeFontPadding = false
